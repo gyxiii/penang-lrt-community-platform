@@ -1,0 +1,80 @@
+/* Shared API helper: JSON fetch, CSRF header, small formatting utilities. */
+window.MC = (() => {
+  function csrfToken() {
+    const match = document.cookie.match(/(?:^|;\s*)mc_csrf=([^;]+)/);
+    return match ? decodeURIComponent(match[1]) : "";
+  }
+
+  async function request(method, path, body) {
+    const headers = { Accept: "application/json" };
+    if (body) headers["Content-Type"] = "application/json";
+    const token = csrfToken();
+    if (method !== "GET" && token) headers["X-CSRF-Token"] = token;
+
+    const response = await fetch(path, {
+      method,
+      headers,
+      credentials: "same-origin",
+      body: body ? JSON.stringify(body) : undefined,
+    });
+
+    let payload = null;
+    try {
+      payload = await response.json();
+    } catch {
+      payload = null;
+    }
+
+    if (!response.ok) {
+      const error = new Error((payload && payload.error) || `Request failed (${response.status})`);
+      error.status = response.status;
+      error.fields = payload && payload.fields;
+      throw error;
+    }
+    return payload;
+  }
+
+  function escapeHTML(value) {
+    return String(value == null ? "" : value).replace(/[&<>"']/g, (char) => ({
+      "&": "&amp;",
+      "<": "&lt;",
+      ">": "&gt;",
+      '"': "&quot;",
+      "'": "&#039;",
+    })[char]);
+  }
+
+  function dateLabel(value) {
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return "";
+    return `${new Intl.DateTimeFormat("en-MY", { day: "numeric", month: "short", year: "numeric", timeZone: "Asia/Kuala_Lumpur" }).format(date)}`;
+  }
+
+  function dateTimeLabel(value) {
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return "";
+    return `${new Intl.DateTimeFormat("en-MY", {
+      day: "numeric", month: "short", year: "numeric",
+      hour: "numeric", minute: "2-digit", timeZone: "Asia/Kuala_Lumpur",
+    }).format(date)} MYT`;
+  }
+
+  function periodLabel(startDate, endDate) {
+    const start = dateLabel(startDate);
+    const end = dateLabel(endDate);
+    if (!start) return "";
+    if (!end || start === end) return `${start} (illustrative only)`;
+    return `${start} – ${end} (illustrative only)`;
+  }
+
+  return {
+    get: (path) => request("GET", path),
+    post: (path, body) => request("POST", path, body),
+    patch: (path, body) => request("PATCH", path, body),
+    csrfToken,
+    escapeHTML,
+    dateLabel,
+    dateTimeLabel,
+    periodLabel,
+  };
+})();

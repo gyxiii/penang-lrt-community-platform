@@ -1,5 +1,20 @@
 # penang-lrt-community-platform
 
+## Part B — full-stack implementation
+
+Part B lives in [`partb/`](partb/README.md): a Node.js 24 + SQLite implementation with server-side
+sessions, role-based access (public / staff / administrator), CSRF protection, input validation and a
+feedback workflow backed by a real database. The browser-only Part A prototype described below is left
+unchanged for reference.
+
+- Run locally: `cd partb && node --no-warnings server.js` → http://127.0.0.1:8100
+- Deploy: [`partb/render.yaml`](partb/render.yaml) + [`partb/Dockerfile`](partb/Dockerfile), root directory `partb`
+- Tests: `cd partb && node --no-warnings tests/api-test.js` (17 checks)
+- Report: [`partb/docs/CMT322_PartB_Report_MutiaraChat.docx`](partb/docs/CMT322_PartB_Report_MutiaraChat.docx)
+- Task allocation: [`partb/docs/CMT322_PartB_任务分配.docx`](partb/docs/CMT322_PartB_任务分配.docx)
+
+The database (`partb/data/`) is created and seeded on first start and is not committed.
+
 ## Member 3 scope correction — 28 October 2026
 
 The user clarified that the separate drawing-reallocation file does not apply to this assignment. Member 3 follows the original group allocation: feedback submission and tracking, plus at least one accurate sequence diagram with a complete explanation. **The two sequence diagrams and their explanations are now complete in the [two-page report](docs/member3/sequence/Member3_Sequence_Diagrams.docx).** Whole-platform UI work is additional shared material; it does not replace this report requirement. See the [current scope record](docs/member3/TASK_SCOPE_ZH.md).

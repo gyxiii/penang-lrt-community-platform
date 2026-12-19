@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="Staff sign-in for the MutiaraChat administrator workspace.">
+  <title>Staff sign-in | MutiaraChat</title>
+  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/feedback.css">
+  <script src="js/api.js" defer></script>
+  <script src="js/login.js" defer></script>
+</head>
+<body>
+  <a class="mc-skip-link" href="#main-content">Skip to content</a>
+  <header class="site-header">
+    <a class="brand" href="index.html" aria-label="MutiaraChat home">
+      <span class="brand-mark">MC</span>
+      <span><strong>MutiaraChat</strong><small>LRT Construction Information &amp; Community Feedback Portal</small></span>
+    </a>
+    <nav class="nav-links" id="main-nav" aria-label="Main navigation">
+      <a href="index.html">Home</a>
+      <a href="announcements.html">Announcements</a>
+      <a href="map.html">Impact Map</a>
+      <a href="feedback.html">Submit Feedback</a>
+      <a href="tracking.html">Track Feedback</a>
+    </nav>
+  </header>
+
+  <main class="page-main mc-feedback-main" id="main-content">
+    <div class="breadcrumb"><a href="index.html">Home</a><span aria-hidden="true">/</span><span>Staff sign-in</span></div>
+
+    <section class="mc-feedback-panel" aria-labelledby="login-title" style="max-width:560px;margin:32px auto;">
+      <div class="mc-panel-heading">
+        <div>
+          <p class="eyebrow">STAFF ACCESS</p>
+          <h2 id="login-title">Sign in to the administrator workspace</h2>
+        </div>
+      </div>
+      <p class="demo-banner" style="display:block"><strong>Coursework demonstration.</strong> Accounts are seeded for the demo. Every queue entry and response is fictional.</p>
+
+      <form id="login-form" novalidate>
+        <p class="mc-message mc-message-error" id="login-error" role="alert" hidden></p>
+        <label class="field"><span>Email address</span>
+          <input id="login-email" name="email" type="email" autocomplete="username" required placeholder="staff@mutiara.local" maxlength="160">
+        </label>
+        <label class="field"><span>Password</span>
+          <input id="login-password" name="password" type="password" autocomplete="current-password" required placeholder="••••••••" maxlength="200">
+        </label>
+        <div class="mc-form-actions">
+          <button class="button button-primary" id="login-submit" type="submit">Sign in →</button>
+          <a class="text-link" href="index.html">Back to the public site</a>
+        </div>
+      </form>
+
+      <p class="mc-local-note"><span aria-hidden="true">ⓘ</span> Demo accounts: <strong>staff@mutiara.local / Staff123!</strong> (project team) and <strong>admin@mutiara.local / Admin123!</strong> (administrator).</p>
+    </section>
+  </main>
+
+  <footer class="site-footer"><a class="footer-brand" href="index.html">MutiaraChat</a><span>Part B full-stack demonstration · Sample data for academic demonstration</span></footer>
+</body>
+</html>

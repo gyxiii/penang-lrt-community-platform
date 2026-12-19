@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="Construction impact map for the MutiaraChat LRT community information and feedback platform.">
+  <title>Impact Map | MutiaraChat</title>
+  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/map.css">
+  <style>
+    .mc-map-result{display:block;width:100%;text-align:left;background:#fff;border:1px solid #dce6e3;border-radius:12px;padding:10px 12px;margin-bottom:8px;cursor:pointer;font:inherit;color:inherit}
+    .mc-map-result:hover,.mc-map-result.is-selected{border-color:#116b70;box-shadow:0 2px 10px rgba(17,107,112,.12)}
+    .mc-map-result-top{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px}
+    .mc-map-ref{font-size:11px;letter-spacing:.04em;color:#6b7f7b}
+    .mc-map-result strong{display:block;font-size:14px}
+    .mc-map-result small{display:block;color:#5c6f6b;font-size:12px;line-height:1.4;margin-top:2px}
+    .mc-map-detail{position:static;width:auto;margin:18px 0 0;background:#fff;border:1px solid #dce6e3;border-radius:14px;padding:18px 20px;box-shadow:0 6px 18px rgba(16,44,58,.08)}
+    .mc-map-detail h2{font-size:18px;margin:2px 0 6px}
+    .mc-map-detail-head{display:flex;justify-content:space-between;gap:10px;align-items:flex-start}
+    .mc-map-detail-close{border:0;background:transparent;font-size:22px;line-height:1;cursor:pointer;color:#6b7f7b}
+    .mc-map-detail-note{color:#5c6f6b;font-size:13px;margin:0 0 10px}
+    .mc-map-notice{border-top:1px solid #eef2ef;padding-top:10px;margin-top:10px}
+    .mc-map-notice h3{font-size:15px;margin:4px 0}
+    .mc-map-notice p{font-size:13px;margin:4px 0;color:#3f4f4c}
+    .mc-map-access{font-size:13px}
+    #construction-map{display:block;width:100%;height:100%}
+    @media (max-width:900px){.mc-map-detail{position:static;width:auto;max-height:none;margin:12px}}
+  </style>
+  <script src="js/api.js" defer></script>
+  <script src="js/app.js" defer></script>
+  <script src="js/map.js" defer></script>
+</head>
+<body>
+  <a class="mc-skip-link" href="#main-content">Skip to content</a>
+  <header class="site-header">
+    <a class="brand" href="index.html" aria-label="MutiaraChat home">
+      <span class="brand-mark">MC</span>
+      <span><strong>MutiaraChat</strong><small>LRT Construction Information &amp; Community Feedback Portal</small></span>
+    </a>
+    <button class="menu-toggle" type="button" aria-label="Toggle navigation" aria-controls="main-nav" aria-expanded="false">☰</button>
+    <nav class="nav-links" id="main-nav" aria-label="Main navigation">
+      <a href="index.html">Home</a>
+      <a href="announcements.html">Announcements</a>
+      <a class="active" aria-current="page" href="map.html">Impact Map</a>
+      <a href="feedback.html">Submit Feedback</a>
+      <a href="tracking.html">Track Feedback</a>
+      <a href="admin.html">Admin</a>
+    </nav>
+  </header>
+
+  <main class="page-main mc-map-page" id="main-content">
+    <section class="page-heading mc-map-heading">
+      <p class="eyebrow">PUBLIC INFORMATION · CONSTRUCTION LOCATIONS</p>
+      <h1>Construction impact map</h1>
+      <p>Find a work area, explore its potential impact, and read the related construction announcement.</p>
+      <div class="demo-banner"><span aria-hidden="true">ⓘ</span><div><strong>Coursework prototype</strong><p>The locations and notices are fictional examples stored in the project database. All points are approximate; the schematic is not an official LRT route map.</p></div></div>
+    </section>
+
+    <section class="mc-map-workspace" aria-label="Construction impact explorer">
+      <aside class="mc-map-sidebar" aria-label="Location search and results">
+        <div class="mc-map-filter-panel">
+          <div class="mc-map-section-title"><h2>Find a work area</h2><button class="button button-quiet" id="map-reset-filters" type="button">Reset</button></div>
+          <label class="field"><span>Search locations or notices</span><input type="search" id="map-search" placeholder="e.g. Gelugor, MC-DEMO-002" autocomplete="off"></label>
+          <div class="mc-map-selects">
+            <label class="field"><span>Area</span><select id="map-area"><option value="">All areas</option></select></label>
+            <label class="field"><span>Notice type</span><select id="map-type"><option value="">All types</option></select></label>
+          </div>
+          <p class="mc-map-result-count" id="map-result-count" role="status" aria-live="polite"></p>
+        </div>
+        <div class="mc-map-results" id="map-results" aria-label="Matching sample work areas"></div>
+        <p class="mc-map-sidebar-hint">Select a location or numbered marker to see its linked notices.</p>
+      </aside>
+
+      <div class="mc-map-frame">
+        <svg id="construction-map" viewBox="0 0 720 520" role="region" aria-label="Schematic map of illustrative construction locations">
+          <defs>
+            <linearGradient id="sea" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stop-color="#dbe9e6"></stop>
+              <stop offset="100%" stop-color="#c8ddda"></stop>
+            </linearGradient>
+          </defs>
+          <rect width="720" height="520" fill="url(#sea)"></rect>
+          <path d="M610 0 L720 0 L720 520 L570 520 C596 430 578 340 604 250 C628 160 596 70 610 0 Z" fill="#eef2e9" stroke="#d7dfd2"></path>
+          <text x="660" y="70" font-size="10" fill="#8a9a8f" transform="rotate(90 660 70)">MAINLAND</text>
+          <path d="M330 60 C400 40 470 70 480 130 C492 190 460 250 440 310 C420 370 400 432 350 452 C300 472 258 432 248 372 C238 312 254 250 270 190 C284 130 290 80 330 60 Z" fill="#f4f7ef" stroke="#d9e2d3"></path>
+          <text x="300" y="330" font-size="10" fill="#8a9a8f" transform="rotate(-72 300 330)">PENANG ISLAND</text>
+          <g id="map-markers"></g>
+          <text x="360" y="500" text-anchor="middle" font-size="11" fill="#6b7f7b">Self-authored schematic · not to scale</text>
+        </svg>
+        <p class="mc-map-status" id="map-status" role="status">Schematic view · illustrative positions</p>
+        <div class="mc-map-legend" aria-label="Map legend">
+          <span><i class="mc-map-dot" style="background:#b66a1c"></i>Road access</span>
+          <span><i class="mc-map-dot" style="background:#116b70"></i>Pedestrian access</span>
+          <span><i class="mc-map-dot" style="background:#4b5d8a"></i>Schedule / update</span>
+        </div>
+      </div>
+    </section>
+
+<section class="mc-map-detail" id="map-detail" aria-label="Selected location details" aria-live="polite" hidden></section>
+
+    <div class="mc-map-bottom">
+      <p>Prefer a list? <a class="text-link" href="announcements.html">Browse all announcements →</a></p>
+    </div>
+  </main>
+
+  <footer class="site-footer"><a class="footer-brand" href="index.html">MutiaraChat</a><span>Part B full-stack demonstration · Sample data for academic demonstration</span></footer>
+</body>
+</html>

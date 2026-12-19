@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: mutiarachat
+    runtime: docker
+    rootDir: partb
+    dockerfilePath: ./Dockerfile
+    plan: free
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: SECURE_COOKIE
+        value: "1"
+      - key: DB_FILE
+        value: /app/data/app.db
+    disk:
+      name: mutiarachat-data
+      mountPath: /app/data
+      sizeGB: 1

@@ -1,0 +1,10 @@
+﻿data/
+node_modules/
+.env
+*.log
+shots/
+docs/preview*/
+docs/alloc*/
+docs/*.pdf
+__pycache__/
+*.pyc
