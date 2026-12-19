@@ -59,7 +59,11 @@ The app is a single container. HTTPS is terminated by the platform.
 3. Set `SECURE_COOKIE=1` and `NODE_ENV=production`.
 4. Deploy. Render routes `PORT` automatically; the health check is `/api/health`.
 
-The included `render.yaml` and `Dockerfile` do this without manual steps.
+The repository root contains `render.yaml`, so **New → Blueprint → connect the repository** creates the
+service with the right root directory and environment variables in one step.
+
+Note: the Render free plan has no persistent disk, so the SQLite file is recreated on each restart
+(the sample data is re-seeded). A paid instance with a disk mounted at `/app/data` keeps new reports.
 
 **Railway / Fly.io** use the same `Dockerfile`.
 **Own VPS**: run the container behind Caddy or nginx with a TLS certificate and

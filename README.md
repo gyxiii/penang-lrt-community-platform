@@ -8,7 +8,7 @@ feedback workflow backed by a real database. The browser-only Part A prototype d
 unchanged for reference.
 
 - Run locally: `cd partb && node --no-warnings server.js` → http://127.0.0.1:8100
-- Deploy: [`partb/render.yaml`](partb/render.yaml) + [`partb/Dockerfile`](partb/Dockerfile), root directory `partb`
+- Deploy: [`render.yaml`](render.yaml) (Render Blueprint, root directory `partb`) + [`partb/Dockerfile`](partb/Dockerfile)
 - Tests: `cd partb && node --no-warnings tests/api-test.js` (17 checks)
 - Report: [`partb/docs/CMT322_PartB_Report_MutiaraChat.docx`](partb/docs/CMT322_PartB_Report_MutiaraChat.docx)
 - Task allocation: [`partb/docs/CMT322_PartB_任务分配.docx`](partb/docs/CMT322_PartB_任务分配.docx)
