@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="Browse Penang LRT community briefings and access your personal QR e-pass.">
+  <title>Community events | MutiaraChat</title>
+  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/events.css">
+  <script src="js/api.js" defer></script>
+  <script src="js/app.js" defer></script>
+  <script src="js/events.js" defer></script>
+</head>
+<body>
+  <a class="mc-skip-link" href="#main-content">Skip to content</a>
+  <header class="site-header">
+    <a class="brand" href="index.html" aria-label="MutiaraChat home">
+      <span class="brand-mark">MC</span>
+      <span><strong>MutiaraChat</strong><small>LRT Construction Information &amp; Community Feedback Portal</small></span>
+    </a>
+    <button class="menu-toggle" type="button" aria-label="Toggle navigation" aria-controls="main-nav" aria-expanded="false">☰</button>
+    <nav class="nav-links" id="main-nav" aria-label="Main navigation">
+      <a href="index.html">Home</a>
+      <a href="announcements.html">Announcements</a>
+      <a href="map.html">Impact Map</a>
+      <a class="active" aria-current="page" href="events.html">Events</a>
+      <a href="feedback.html">Submit Feedback</a>
+      <a href="tracking.html">Track Feedback</a>
+      <a href="admin.html">Admin</a>
+    </nav>
+  </header>
+
+  <main id="main-content" class="page-main ev-page">
+    <section class="page-heading">
+      <p class="eyebrow">PENANG LRT · COMMUNITY BRIEFINGS</p>
+      <h1>Community events</h1>
+      <p>Meet the project team, ask about nearby works and discuss access changes. Register for a free seat and bring your QR e-pass to check-in.</p>
+    </section>
+    <noscript><p>Enable JavaScript to load events and register.</p></noscript>
+    <div class="ev-session" id="event-session" hidden>
+      <span id="event-identity"></span>
+      <div class="ev-actions">
+        <a class="button button-primary" id="events-login" href="login.html?next=events.html">Sign in or create an account</a>
+        <a class="button button-secondary" id="event-operations" href="operations.html" hidden>Event operations</a>
+        <button class="button button-quiet" type="button" id="events-logout" hidden>Sign out</button>
+      </div>
+    </div>
+
+    <details id="publish" class="ev-editor" hidden>
+      <summary>Publish an event</summary>
+      <form id="event-form" method="post">
+        <label class="field ev-wide">Event title
+          <input name="title" type="text" required minlength="3" maxlength="120" placeholder="Community access briefing">
+        </label>
+        <label class="field">Venue
+          <input name="venue" type="text" required minlength="3" maxlength="150" placeholder="Gelugor Community Hall">
+        </label>
+        <label class="field">Number of seats
+          <input name="capacity" type="number" required step="1" min="1" max="10000" value="30">
+        </label>
+        <label class="field">Starts (Malaysia time)
+          <input name="startsAt" type="datetime-local" required max="9999-12-31T23:59">
+        </label>
+        <label class="field">Ends (Malaysia time)
+          <input name="endsAt" type="datetime-local" required max="9999-12-31T23:59">
+        </label>
+        <label class="field ev-wide">What will the session cover?
+          <textarea name="description" rows="3" required minlength="10" maxlength="1200"></textarea>
+        </label>
+        <p class="ev-wide ev-error" id="publish-error" role="alert" hidden></p>
+        <div class="ev-actions ev-wide">
+          <button class="button button-primary" id="event-publish" type="submit">Publish event</button>
+          <span>Registration opens immediately.</span>
+        </div>
+      </form>
+    </details>
+
+    <section class="ev-directory" aria-labelledby="event-directory-title">
+      <div class="ev-heading">
+        <h2 id="event-directory-title">Find a session</h2>
+        <button class="button button-quiet" type="button" id="event-refresh">Refresh</button>
+      </div>
+      <div class="ev-filters">
+        <label class="field">Keyword or venue
+          <input type="search" id="event-search" placeholder="Try Gelugor or noise" autocomplete="off">
+        </label>
+        <label class="field">View
+          <select id="event-filter">
+            <option value="upcoming">Upcoming and ongoing</option>
+            <option value="all">All sessions</option>
+            <option value="past">Past sessions</option>
+          </select>
+        </label>
+      </div>
+      <p class="ev-meta" id="event-count" role="status">Loading events…</p>
+      <p class="ev-alert" id="event-message" role="status" tabindex="-1" hidden></p>
+      <div id="event-list"></div>
+    </section>
+    <p class="ev-footnote">These fictional events are part of a coursework demonstration. All dates and times use Malaysia time (UTC+8).</p>
+  </main>
+
+  <dialog id="event-ticket" aria-labelledby="pass-title">
+    <div class="ev-pass-head">
+      <span class="eyebrow">MUTIARACHAT · PERSONAL E-PASS</span>
+      <button class="button button-quiet" id="ticket-close" type="button" aria-label="Close e-pass">Close</button>
+    </div>
+    <div id="ticket-body"></div>
+    <p id="ticket-message" role="status"></p>
+    <div class="ev-actions">
+      <button class="button button-primary" id="ticket-print" type="button">Print or save PDF</button>
+      <button class="button button-secondary" id="ticket-refresh" type="button">Refresh status</button>
+    </div>
+  </dialog>
+  <footer class="site-footer"><a class="footer-brand" href="index.html">MutiaraChat</a><span>Part B full-stack demonstration · Sample data for academic demonstration</span></footer>
+</body>
+</html>

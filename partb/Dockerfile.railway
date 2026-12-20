@@ -1,0 +1,10 @@
+FROM node:24-alpine
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev --ignore-scripts --no-fund --no-audit
+COPY server.js railway-start.cjs ./
+COPY lib ./lib
+COPY public ./public
+ENV NODE_ENV=production HOST=0.0.0.0 DB_FILE=/app/data/app.db SECURE_COOKIE=1 TRUST_HTTPS_PROXY=1
+EXPOSE 8100
+CMD ["node", "--no-warnings", "railway-start.cjs"]

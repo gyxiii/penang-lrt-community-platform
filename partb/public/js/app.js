@@ -1,14 +1,14 @@
 /* Public pages: announcements list, homepage latest notices and notice detail. */
 (() => {
   "use strict";
-  const { get, escapeHTML, dateLabel, periodLabel } = window.MC;
+  const { get, escapeHTML, dateLabel } = window.MC;
 
   const typeClass = (type) => (type === "Road access" ? "amber" : "");
 
   function card(item) {
     const url = `announcement-detail.html?id=${encodeURIComponent(item.id)}`;
     return `
-    <article class="announcement-card">
+    <article class="announcement-card notice-card">
       <div class="notice-meta">
         <span class="tag ${typeClass(item.type)}">${escapeHTML(item.type)}</span>
         <span class="notice-date">${escapeHTML(dateLabel(item.startDate))}</span>
@@ -44,18 +44,26 @@
     const empty = document.getElementById("empty-state");
 
     let timer = null;
+    let latestRequest = 0;
     async function render() {
+      clearTimeout(timer);
+      const requestId = ++latestRequest;
       const params = new URLSearchParams();
       if (search.value.trim()) params.set("q", search.value.trim());
       if (area.value) params.set("area", area.value);
       if (type.value) params.set("type", type.value);
       try {
         const items = await get(`/api/announcements?${params.toString()}`);
+        if (requestId !== latestRequest) return;
         list.innerHTML = items.map(card).join("");
         count.textContent = `${items.length} announcement${items.length === 1 ? "" : "s"} found`;
+        empty.querySelector("h2").textContent = "No announcements found";
+        empty.querySelector("p").textContent = "Try changing your search terms or filters.";
         empty.classList.toggle("hidden", items.length !== 0);
         list.classList.toggle("hidden", items.length === 0);
       } catch (error) {
+        if (requestId !== latestRequest) return;
+        list.classList.add("hidden");
         count.textContent = "Announcements could not be loaded.";
         empty.classList.remove("hidden");
         const heading = empty.querySelector("h2");
@@ -93,7 +101,10 @@
     try {
       const item = await get(`/api/announcements/${encodeURIComponent(id)}`);
       const mapLink = document.getElementById("view-impact-map");
-      if (mapLink) mapLink.href = `map.html?notice=${encodeURIComponent(item.id)}`;
+      if (mapLink && item.locationId) {
+        mapLink.href = `map.html?notice=${encodeURIComponent(item.id)}`;
+        mapLink.classList.remove("hidden");
+      }
       target.innerHTML = `
       <article class="detail-article">
         <div class="notice-meta">
@@ -102,11 +113,10 @@
         </div>
         <p class="eyebrow">CONSTRUCTION NOTICE · ${escapeHTML(item.id)}</p>
         <h1>${escapeHTML(item.title)}</h1>
-        <p class="lead">${escapeHTML(item.impact)}</p>
         <div class="detail-info-grid">
           <div class="info-box"><span>Location</span><strong>${escapeHTML(item.location || item.areaLabel)}</strong></div>
           <div class="info-box"><span>Start date</span><strong>${escapeHTML(dateLabel(item.startDate))}</strong></div>
-          <div class="info-box"><span>Period</span><strong>${escapeHTML(periodLabel(item.startDate, item.endDate))}</strong></div>
+          <div class="info-box"><span>End date</span><strong>${escapeHTML(dateLabel(item.endDate))}</strong></div>
         </div>
         <h2>Potential community impact</h2>
         <p>${escapeHTML(item.impact)}</p>
@@ -123,9 +133,17 @@
     const toggle = document.querySelector(".menu-toggle");
     const nav = document.querySelector(".nav-links");
     if (!toggle || !nav) return;
+    if (!nav.id) nav.id = "main-nav";
+    toggle.setAttribute("aria-controls", nav.id);
     toggle.addEventListener("click", () => {
-      const open = nav.classList.toggle("nav-open");
+      const open = nav.classList.toggle("open");
       toggle.setAttribute("aria-expanded", String(open));
+    });
+    document.addEventListener("keydown", (event) => {
+      if (event.key !== "Escape" || !nav.classList.contains("open")) return;
+      nav.classList.remove("open");
+      toggle.setAttribute("aria-expanded", "false");
+      toggle.focus();
     });
   }
 

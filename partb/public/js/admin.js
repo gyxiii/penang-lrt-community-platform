@@ -7,18 +7,28 @@
   const state = {
     user: null,
     selected: null,
-    queue: [],
-    filters: { q: "", status: "", area: "", category: "" },
+    locations: [],
+    queueRequest: 0,
+    detailRequest: 0,
+    noticeRequest: 0,
     saving: false,
   };
 
-  const STATUSES = ["Submitted", "In Progress", "Responded"];
+  function showError(error, box = $("ad-error")) {
+    if (error.status === 401 || error.status === 403) {
+      location.replace("/login.html?next=/admin.html");
+      return;
+    }
+    const labels = { title: "Title", name: "Location name", impact: "Community impact", access: "Access information" };
+    box.textContent = error.fields ? Object.entries(error.fields).map(([key, message]) =>
+      labels[key] ? `${labels[key]}: ${message}` : message).join(" ") : error.message;
+    box.hidden = false;
+  }
 
-  function showError(message) {
-    const box = $("ad-error");
-    if (!box) return;
-    box.textContent = message || "";
-    box.hidden = !message;
+  function showSuccess(box, message) {
+    box.textContent = message;
+    box.hidden = false;
+    box.focus();
   }
 
   function injectSessionBar() {
@@ -26,15 +36,17 @@
     if (!heading || !state.user) return;
     const bar = document.createElement("div");
     bar.className = "ad-session-bar";
-    bar.style.cssText = "display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:14px;font-size:13px;color:#475569";
     bar.innerHTML = `<span>Signed in as <strong>${escapeHTML(state.user.name)}</strong> · ${escapeHTML(state.user.role)}</span>
       <button type="button" class="button button-quiet" id="ad-logout">Sign out</button>`;
     heading.appendChild(bar);
     $("ad-logout").addEventListener("click", async () => {
+      $("ad-logout").disabled = true;
       try {
         await post("/api/auth/logout", {});
-      } finally {
-        location.assign("/login.html");
+        location.replace("/login.html");
+      } catch (error) {
+        $("ad-logout").disabled = false;
+        showError(error);
       }
     });
   }
@@ -55,15 +67,17 @@
 
   async function loadMeta() {
     const meta = await get("/api/meta");
-    fillSelect($("ad-status"), STATUSES.map((s) => [s, s]), "All statuses");
-    fillSelect($("ad-area"), Object.entries(meta.areas), "All areas");
+    const areas = Object.entries(meta.areas);
+    const types = meta.noticeTypes.map((type) => [type, type]);
+    const statuses = meta.statuses.map((s) => [s, s]);
+    fillSelect($("ad-status"), statuses, "All statuses");
+    fillSelect($("ad-area"), areas, "All areas");
     fillSelect($("ad-category"), meta.categories.map((c) => [c, c]), "All categories");
-
-    const next = $("ad-next-status");
-    if (next) {
-      next.replaceChildren(new Option("Choose a status", ""));
-      STATUSES.forEach((s) => next.append(new Option(s, s)));
-    }
+    fillSelect($("ad-next-status"), statuses, "Choose a status");
+    fillSelect($("ad-announcement-area"), areas, "All areas");
+    fillSelect($("ad-announcement-type"), types, "All types");
+    fillSelect($("ad-notice-area"), areas, "Choose an area");
+    fillSelect($("ad-notice-type"), types, "Choose a notice type");
   }
 
   function queueRow(record) {
@@ -78,17 +92,26 @@
     </button>`;
   }
 
-  async function loadQueue() {
+  function filterParams(fields) {
     const params = new URLSearchParams();
-    Object.entries(state.filters).forEach(([key, value]) => {
+    Object.entries(fields).forEach(([key, id]) => {
+      const value = $(id).value.trim();
       if (value) params.set(key, value);
     });
-    const items = await get(`/api/feedback?${params.toString()}`);
-    state.queue = items;
+    return params;
+  }
+
+  const feedbackFields = { q: "ad-search", status: "ad-status", area: "ad-area", category: "ad-category" };
+  const noticeFields = { q: "ad-announcement-search", area: "ad-announcement-area", type: "ad-announcement-type" };
+
+  async function loadQueue() {
+    const request = ++state.queueRequest;
+    const items = await get(`/api/feedback?${filterParams(feedbackFields)}`);
+    if (state.queueRequest !== request) return;
     $("ad-list").innerHTML = items.map(queueRow).join("");
     $("ad-empty").hidden = items.length !== 0;
     $("ad-queue-count").textContent = `${items.length} report${items.length === 1 ? "" : "s"}`;
-    $("ad-results").textContent = `${items.length} of ${items.length} reports shown`;
+    $("ad-results").textContent = `${items.length} matching report${items.length === 1 ? "" : "s"}`;
     document.querySelectorAll("#ad-list .ad-row").forEach((button) => {
       button.addEventListener("click", () => openRecord(button.dataset.reference));
     });
@@ -105,44 +128,46 @@
   }
 
   async function openRecord(reference) {
+    if (state.saving) return;
+    const request = ++state.detailRequest;
     try {
       const record = await get(`/api/feedback/${encodeURIComponent(reference)}`);
-      state.selected = record.id;
-
-      $("ad-detail-empty").hidden = true;
-      $("ad-detail-body").hidden = false;
-      $("ad-reference").textContent = `FEEDBACK · ${record.id}`;
-      $("ad-detail-title").textContent = record.title;
-      const status = $("ad-current-status");
-      status.textContent = record.status;
-      status.dataset.status = record.status;
-      $("ad-detail-meta").textContent =
-        `${record.category} · ${record.areaLabel} · Submitted ${dateTimeLabel(record.createdAt)} · ${record.location}`;
-      $("ad-description").textContent = record.description;
-
-      const photo = $("ad-photo");
-      if (photo) {
-        photo.hidden = !record.photo;
-        if (record.photo) {
-          $("ad-photo-image").src = record.photo.dataUrl;
-          $("ad-photo-name").textContent = record.photo.name;
-        }
-      }
-      $("ad-public-link").href = `tracking.html?reference=${encodeURIComponent(record.id)}`;
-      renderHistory(record);
-
-      const form = $("ad-update-form");
-      form.reset();
-      $("ad-note-count").textContent = "0 / 1,500";
-      $("ad-update-error").hidden = true;
-      $("ad-update-success").hidden = true;
-      $("ad-detail").focus();
-      document.querySelectorAll("#ad-list .ad-row").forEach((button) => {
-        button.setAttribute("aria-pressed", String(button.dataset.reference === record.id));
-      });
+      if (request === state.detailRequest) renderRecord(record);
     } catch (error) {
-      showError(error.message);
+      showError(error);
     }
+  }
+
+  function renderRecord(record) {
+    state.selected = record.id;
+    $("ad-detail-empty").hidden = true;
+    $("ad-detail-body").hidden = false;
+    $("ad-reference").textContent = `FEEDBACK · ${record.id}`;
+    $("ad-detail-title").textContent = record.title;
+    const status = $("ad-current-status");
+    status.textContent = record.status;
+    status.dataset.status = record.status;
+    $("ad-detail-meta").textContent =
+      `${record.category} · ${record.areaLabel} · Submitted ${dateTimeLabel(record.createdAt)} · ${record.location}`;
+    $("ad-description").textContent = record.description;
+    $("ad-photo").hidden = !record.photo;
+    if (record.photo) {
+      $("ad-photo-image").src = record.photo.dataUrl;
+      $("ad-photo-name").textContent = record.photo.name;
+    } else {
+      $("ad-photo-image").removeAttribute("src");
+      $("ad-photo-name").textContent = "";
+    }
+    $("ad-public-link").href = `tracking.html?reference=${encodeURIComponent(record.id)}`;
+    renderHistory(record);
+    $("ad-update-form").reset();
+    $("ad-note-count").textContent = "0 / 1,500";
+    $("ad-update-error").hidden = true;
+    $("ad-update-success").hidden = true;
+    if (!state.saving) $("ad-detail").focus();
+    document.querySelectorAll("#ad-list .ad-row").forEach((button) => {
+      button.setAttribute("aria-pressed", String(button.dataset.reference === record.id));
+    });
   }
 
   async function saveUpdate(event) {
@@ -164,20 +189,14 @@
     button.disabled = true;
     button.textContent = "Saving…";
 
+    state.detailRequest++;
     try {
-      await patch(`/api/feedback/${encodeURIComponent(state.selected)}`, { status, note });
-      await Promise.all([loadStats(), loadQueue()]);
-      await openRecord(state.selected);
-      const box = $("ad-update-success");
-      box.textContent = "Status saved. The public tracking page shows this update immediately.";
-      box.hidden = false;
+      const updated = await patch(`/api/feedback/${encodeURIComponent(state.selected)}`, { status, note });
+      renderRecord(updated);
+      showSuccess($("ad-update-success"), "Status saved. The public tracking page shows this update immediately.");
+      await Promise.all([loadStats(), loadQueue()]).catch(showError);
     } catch (err) {
-      if (err.fields) {
-        error.textContent = Object.values(err.fields).join(" ");
-      } else {
-        error.textContent = err.message;
-      }
-      error.hidden = false;
+      showError(err, error);
     } finally {
       state.saving = false;
       button.disabled = false;
@@ -185,55 +204,63 @@
     }
   }
 
-  function setupFilters() {
-    const mapping = { "ad-search": "q", "ad-status": "status", "ad-area": "area", "ad-category": "category" };
+  function setupFilters(fields, reset, load) {
     let timer = null;
-    Object.entries(mapping).forEach(([id, key]) => {
-      const el = $(id);
-      if (!el) return;
-      const handler = () => {
-        state.filters[key] = el.value.trim();
+    Object.entries(fields).forEach(([key, id]) => {
+      $(id).addEventListener(key === "q" ? "input" : "change", () => {
         clearTimeout(timer);
-        timer = setTimeout(() => loadQueue().catch((e) => showError(e.message)), 200);
-      };
-      el.addEventListener(id === "ad-search" ? "input" : "change", handler);
-    });
-    const reset = $("ad-reset");
-    if (reset) {
-      reset.addEventListener("click", () => {
-        Object.keys(mapping).forEach((id) => { if ($(id)) $(id).value = ""; });
-        state.filters = { q: "", status: "", area: "", category: "" };
-        loadQueue().catch((e) => showError(e.message));
+        timer = setTimeout(() => load().catch(showError), key === "q" ? 200 : 0);
       });
-    }
-    const emptyReset = $("ad-empty-reset");
-    if (emptyReset) emptyReset.addEventListener("click", () => reset && reset.click());
+    });
+    reset.addEventListener("click", () => {
+      clearTimeout(timer);
+      Object.values(fields).forEach((id) => { $(id).value = ""; });
+      load().catch(showError);
+    });
   }
 
   function setupTabs() {
-    const tabs = [
-      [$("ad-tab-feedback"), $("ad-panel-feedback")],
-      [$("ad-tab-announcements"), $("ad-panel-announcements")],
-    ];
-    tabs.forEach(([tab, panel], index) => {
-      if (!tab || !panel) return;
+    $("ad-tab-users").hidden = state.user.role !== "admin";
+    const tabs = [...document.querySelectorAll(".ad-tab:not([hidden])")];
+    tabs.forEach((tab, index) => {
       tab.addEventListener("click", () => {
-        tabs.forEach(([otherTab, otherPanel], i) => {
+        $("ad-error").hidden = true;
+        tabs.forEach((otherTab, i) => {
           otherTab.setAttribute("aria-selected", String(i === index));
           otherTab.tabIndex = i === index ? 0 : -1;
-          otherPanel.hidden = i !== index;
+          $(otherTab.getAttribute("aria-controls")).hidden = i !== index;
         });
-        if (index === 1) loadAnnouncements().catch((e) => showError(e.message));
+        if (tab.id === "ad-tab-announcements") {
+          Promise.all([loadAnnouncements(), loadLocations()]).catch(showError);
+        } else if (tab.id === "ad-tab-users") {
+          loadUsers().catch(showError);
+        } else {
+          Promise.all([loadStats(), loadQueue()]).catch(showError);
+        }
+      });
+      tab.addEventListener("keydown", (event) => {
+        const next = {
+          ArrowLeft: (index + tabs.length - 1) % tabs.length,
+          ArrowRight: (index + 1) % tabs.length,
+          Home: 0,
+          End: tabs.length - 1,
+        }[event.key];
+        if (next === undefined) return;
+        event.preventDefault();
+        tabs[next].focus();
+        tabs[next].click();
       });
     });
   }
 
   async function loadAnnouncements() {
-    const items = await get("/api/announcements");
+    const request = ++state.noticeRequest;
+    const items = await get(`/api/announcements?${filterParams(noticeFields)}`);
+    if (request !== state.noticeRequest) return;
     const container = $("ad-announcements");
-    if (!container) return;
+    $("ad-announcement-empty").hidden = items.length !== 0;
     $("ad-announcement-count").textContent = `${items.length} notice${items.length === 1 ? "" : "s"}`;
-    $("ad-announcement-results").textContent = `${items.length} published notices`;
+    $("ad-announcement-results").textContent = `${items.length} matching notice${items.length === 1 ? "" : "s"}`;
     container.innerHTML = items.map((item) => `
       <article class="ad-notice">
         <div class="ad-notice-head">
@@ -242,35 +269,179 @@
         </div>
         <h3>${escapeHTML(item.title)}</h3>
         <p>${escapeHTML(item.impact)}</p>
-        <small>${escapeHTML(item.areaLabel)} · ${escapeHTML(item.startDate)} → ${escapeHTML(item.endDate)}</small>
+        <small>${escapeHTML(item.location || item.areaLabel)} · ${escapeHTML(item.startDate)} → ${escapeHTML(item.endDate)}</small>
+        <a class="text-link" href="announcement-detail.html?id=${encodeURIComponent(item.id)}">View public notice →</a>
       </article>`).join("");
+  }
+
+  function toggleNewLocation() {
+    const fields = $("ad-new-location");
+    fields.hidden = fields.disabled = $("ad-notice-location").value !== "new";
+  }
+
+  function fillLocations() {
+    const area = $("ad-notice-area").value;
+    const select = $("ad-notice-location");
+    const selected = select.value;
+    const matches = state.locations.filter((site) => site.area === area);
+    const choices = matches.map((site) => [site.id, `${site.name} (${site.lat}, ${site.lng})`]);
+    if (area) choices.push(["new", "Add a new location…"]);
+    select.disabled = !area;
+    fillSelect(select, choices, area ? "Choose a map location" : "Choose an area first");
+    if (choices.some(([id]) => id === selected)) select.value = selected;
+    else if (matches.length === 1) select.value = matches[0].id;
+    toggleNewLocation();
+  }
+
+  async function loadLocations() {
+    state.locations = await get("/api/locations");
+    fillLocations();
+  }
+
+  async function publishNotice(event) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const button = $("ad-publish");
+    if (button.disabled) return;
+    const { siteName, lat, lng, ...notice } = Object.fromEntries(new FormData(form));
+    if (notice.locationId === "new") {
+      delete notice.locationId;
+      notice.location = { name: siteName, lat: Number(lat), lng: Number(lng) };
+    }
+    button.disabled = true;
+    $("ad-notice-error").hidden = true;
+    $("ad-notice-success").hidden = true;
+    try {
+      const result = await post("/api/announcements", notice);
+      form.reset();
+      $("ad-end-date").removeAttribute("min");
+      fillLocations();
+      $("ad-publisher").open = false;
+      const box = $("ad-notice-success");
+      showSuccess(box, `Published ${result.id}. `);
+      const id = encodeURIComponent(result.id);
+      box.insertAdjacentHTML("beforeend", `<a href="announcement-detail.html?id=${id}">View public notice</a>
+        · <a href="map.html?notice=${id}">View on map</a>`);
+      $("ad-announcement-reset").click();
+      if (notice.location) loadLocations().catch(showError);
+    } catch (error) {
+      showError(error, $("ad-notice-error"));
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  async function createUser(event) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const button = $("ad-create-user");
+    if (button.disabled) return;
+    button.disabled = true;
+    $("ad-user-error").hidden = true;
+    $("ad-role-error").hidden = true;
+    $("ad-user-success").hidden = true;
+    try {
+      const account = await post("/api/users", Object.fromEntries(new FormData(form)));
+      form.reset();
+      $("ad-account-editor").open = false;
+      showSuccess($("ad-user-success"), `Created account for ${account.email} (${account.role}).`);
+      await loadUsers().catch(showError);
+    } catch (error) {
+      showError(error, $("ad-user-error"));
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  async function loadUsers() {
+    const users = await get("/api/users");
+    $("ad-user-count").textContent = `${users.length} account${users.length === 1 ? "" : "s"}`;
+    $("ad-users").replaceChildren(...users.map((user) => {
+      const row = document.createElement("article");
+      row.className = "ad-account";
+      row.innerHTML = `<div><strong>${escapeHTML(user.name)}</strong><small>${escapeHTML(user.email)}</small></div>`;
+      if (user.id === state.user.id) {
+        row.insertAdjacentHTML("beforeend", '<span class="tag">Administrator · You</span>');
+        return row;
+      }
+      const form = document.createElement("form");
+      form.className = "ad-role";
+      form.innerHTML = `<label class="field"><span class="mc-sr-only">Role for ${escapeHTML(user.email)}</span>
+        <select name="role">${$("ad-user-role").innerHTML}</select></label>
+        <button type="submit" class="button button-quiet" disabled>Save role</button>`;
+      const select = form.elements.role;
+      const save = form.querySelector("button");
+      select.value = user.role;
+      select.addEventListener("change", () => { save.disabled = select.value === user.role; });
+      form.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        if (save.disabled) return;
+        save.disabled = select.disabled = true;
+        $("ad-role-error").hidden = true;
+        $("ad-user-success").hidden = true;
+        try {
+          await patch(`/api/users/${user.id}`, { role: select.value });
+          user.role = select.value;
+          showSuccess($("ad-user-success"), `Role for ${user.email} changed to ${user.role}. They must sign in again.`);
+        } catch (error) {
+          showError(error, $("ad-role-error"));
+        } finally {
+          save.disabled = select.value === user.role;
+          select.disabled = false;
+        }
+      });
+      row.append(form);
+      return row;
+    }));
   }
 
   async function init() {
     try {
       const { user } = await get("/api/auth/me");
-      if (!user) {
-        location.assign(`/login.html?next=${encodeURIComponent("/admin.html")}`);
+      if (!user || !["staff", "admin"].includes(user.role)) {
+        location.replace(!user ? "/login.html?next=/admin.html" :
+          user.role === "reviewer" ? "/operations.html" : "/events.html");
         return;
       }
       state.user = user;
       injectSessionBar();
       await loadMeta();
-      await Promise.all([loadStats(), loadQueue()]);
-      setupFilters();
-      const requested = new URLSearchParams(location.search).get("reference");
-      if (requested) await openRecord(requested.toUpperCase());
       setupTabs();
-      const form = $("ad-update-form");
-      if (form) form.addEventListener("submit", saveUpdate);
+      setupFilters(feedbackFields, $("ad-reset"), loadQueue);
+      setupFilters(noticeFields, $("ad-announcement-reset"), loadAnnouncements);
+      $("ad-empty-reset").addEventListener("click", () => $("ad-reset").click());
+      $("ad-notice-area").addEventListener("change", () => {
+        $("ad-notice-location").value = "";
+        fillLocations();
+      });
+      $("ad-notice-location").addEventListener("change", toggleNewLocation);
+      $("ad-start-date").addEventListener("input", () => {
+        $("ad-end-date").min = $("ad-start-date").value;
+      });
+      $("ad-notice-form").addEventListener("submit", publishNotice);
+      if (state.user.role === "admin") $("ad-user-form").addEventListener("submit", createUser);
+      $("ad-publisher").addEventListener("toggle", (event) => {
+        if (event.target.open) $("ad-notice-success").hidden = true;
+      });
+      $("ad-account-editor").addEventListener("toggle", (event) => {
+        if (event.target.open) $("ad-user-success").hidden = true;
+      });
+      $("ad-update-form").addEventListener("submit", saveUpdate);
+      $("ad-update-form").addEventListener("input", () => { $("ad-update-success").hidden = true; });
       const note = $("ad-note");
-      if (note) note.addEventListener("input", () => {
+      note.addEventListener("input", () => {
         $("ad-note-count").textContent = `${note.value.length.toLocaleString("en-MY")} / 1,500`;
       });
+      await Promise.all([loadStats(), loadQueue()]);
+      const requested = new URLSearchParams(location.search).get("reference");
+      if (requested) await openRecord(requested.toUpperCase());
     } catch (error) {
-      showError(error.message);
+      showError(error);
     }
   }
 
   document.addEventListener("DOMContentLoaded", init);
+  window.addEventListener("pageshow", (event) => {
+    if (event.persisted) location.reload();
+  });
 })();

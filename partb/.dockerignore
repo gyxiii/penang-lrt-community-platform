@@ -1,0 +1,8 @@
+node_modules
+data
+.env*
+docs
+tools
+tests
+shots
+*.log

@@ -6,24 +6,27 @@ const { DatabaseSync } = require("node:sqlite");
 const { hashPassword } = require("./security");
 const { AREAS } = require("./validate");
 
-const SCHEMA = `
-PRAGMA journal_mode = WAL;
-PRAGMA foreign_keys = ON;
-
-CREATE TABLE IF NOT EXISTS users (
+const USERS_SCHEMA = `CREATE TABLE IF NOT EXISTS users (
   id            INTEGER PRIMARY KEY AUTOINCREMENT,
   email         TEXT NOT NULL UNIQUE,
   name          TEXT NOT NULL,
   password_hash TEXT NOT NULL,
-  role          TEXT NOT NULL CHECK (role IN ('staff', 'admin')),
+  role          TEXT NOT NULL CHECK (role IN ('staff', 'admin', 'participant', 'reviewer')),
   created_at    TEXT NOT NULL
-);
+);`;
+
+const SCHEMA = `
+PRAGMA journal_mode = WAL;
+PRAGMA foreign_keys = ON;
+
+${USERS_SCHEMA}
 
 CREATE TABLE IF NOT EXISTS sessions (
   id         TEXT PRIMARY KEY,
   user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   csrf       TEXT NOT NULL,
   created_at TEXT NOT NULL,
+  last_seen  TEXT,
   expires_at TEXT NOT NULL
 );
 
@@ -140,16 +143,80 @@ function openDb(file) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const db = new DatabaseSync(file);
   db.exec(SCHEMA);
-  seed(db);
+  upgradeAccounts(db);
+  transaction(db, () => seed(db));
   return db;
 }
+
+// Upgrade the original two-role database without losing users, reports or foreign keys.
+function upgradeAccounts(db) {
+  const definition = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='users'").get().sql;
+  if (!definition.includes("'participant'")) {
+    db.exec("PRAGMA foreign_keys = OFF");
+    try {
+      transaction(db, () => {
+        db.exec(USERS_SCHEMA.replace("IF NOT EXISTS users", "users_next"));
+        db.exec(`INSERT INTO users_next (id, email, name, password_hash, role, created_at)
+          SELECT id, email, name, password_hash, role, created_at FROM users;
+          DROP TABLE users;
+          ALTER TABLE users_next RENAME TO users;`);
+        if (db.prepare("PRAGMA foreign_key_check").get()) throw new Error("Account migration failed.");
+      });
+    } finally {
+      db.exec("PRAGMA foreign_keys = ON");
+    }
+  }
+  if (!db.prepare("PRAGMA table_info(sessions)").all().some(col => col.name === "last_seen")) {
+    db.exec("ALTER TABLE sessions ADD COLUMN last_seen TEXT");
+    db.exec("UPDATE sessions SET last_seen = created_at WHERE last_seen IS NULL");
+  }
+}
+
+// Group writes with their history/audit rows. Keep callbacks synchronous.
+function transaction(db, fn) {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const result = fn();
+    db.exec("COMMIT");
+    return result;
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+}
+
+const production = process.env.NODE_ENV === "production";
+const demoAccounts = !production && !process.env.ADMIN_PASSWORD && !process.env.STAFF_PASSWORD;
 
 function seed(db) {
   const counts = db.prepare("SELECT (SELECT COUNT(*) FROM users) AS users, (SELECT COUNT(*) FROM announcements) AS notices").get();
   if (!counts.users) {
+    const admin = demoAccounts ? "Admin123!" : process.env.ADMIN_PASSWORD;
+    const staff = demoAccounts ? "Staff123!" : process.env.STAFF_PASSWORD;
+    if (!demoAccounts && (!admin || !staff || admin === staff ||
+        [admin, staff].some(p => p.trim().length < 12 || p.length > 200))) {
+      throw new Error("Set distinct ADMIN_PASSWORD and STAFF_PASSWORD values (12–200 characters) for initial setup.");
+    }
     const insert = db.prepare("INSERT INTO users (email, name, password_hash, role, created_at) VALUES (?, ?, ?, ?, ?)");
-    insert.run("admin@mutiara.local", "Portal Administrator", hashPassword("Admin123!"), "admin", nowIso());
-    insert.run("staff@mutiara.local", "Project Communication Officer", hashPassword("Staff123!"), "staff", nowIso());
+    insert.run("admin@mutiara.local", "Portal Administrator", hashPassword(admin), "admin", nowIso());
+    insert.run("staff@mutiara.local", "Project Communication Officer", hashPassword(staff), "staff", nowIso());
+  }
+  if (demoAccounts) {
+    const demo = db.prepare("INSERT OR IGNORE INTO users (email, name, password_hash, role, created_at) VALUES (?, ?, ?, ?, ?)");
+    for (const [role, name] of [["participant", "Community Participant"], ["reviewer", "Event Reviewer"]]) {
+      const email = role + "@mutiara.local";
+      if (!db.prepare("SELECT 1 FROM users WHERE email = ?").get(email)) {
+        demo.run(email, name, hashPassword(role[0].toUpperCase() + role.slice(1) + "123!"), role, nowIso());
+      }
+    }
+  }
+  if (production && counts.users) {
+    const { verifyPassword } = require("./security");
+    for (const row of db.prepare("SELECT password_hash FROM users WHERE email IN (?, ?, ?, ?)").all("admin@mutiara.local", "staff@mutiara.local", "participant@mutiara.local", "reviewer@mutiara.local")) {
+      if (["Admin123!", "Staff123!", "Participant123!", "Reviewer123!"].some(password => verifyPassword(password, row.password_hash))) {
+        throw new Error("Production cannot use the local demonstration database. Configure a separate DB_FILE.");
+      }
+    }
   }
   if (!counts.notices) {
     const insertLoc = db.prepare("INSERT INTO locations (id, name, area, lat, lng, note) VALUES (?, ?, ?, ?, ?, ?)");
@@ -177,40 +244,31 @@ function areaName(key) {
   return AREAS[key] || key;
 }
 
+const noticeQuery = `SELECT a.*, l.name AS site_name FROM announcements a
+  LEFT JOIN locations l ON l.id = a.location_id WHERE a.published = 1`;
+
 function listAnnouncements(db, { q = "", area = "", type = "" } = {}) {
-  const rows = db.prepare(`SELECT a.*, l.name AS site_name FROM announcements a
-    LEFT JOIN locations l ON l.id = a.location_id
-    WHERE a.published = 1 ORDER BY a.start_date DESC`).all();
-  const keyword = q.toLowerCase();
-  return rows
-    .filter((r) => (area ? r.area === area : true))
-    .filter((r) => (type ? r.type === type : true))
-    .filter((r) => (keyword ? `${r.title} ${r.impact} ${r.access} ${r.type} ${r.site_name || ""}`.toLowerCase().includes(keyword) : true))
-    .map((r) => ({
-      id: r.id,
-      title: r.title,
-      type: r.type,
-      area: r.area,
-      areaLabel: areaName(r.area),
-      location: r.site_name || "",
-      startDate: r.start_date,
-      endDate: r.end_date,
-      impact: r.impact,
-      access: r.access,
-      summary: r.impact,
-    }));
+  const rows = db.prepare(noticeQuery + `
+    AND (? = '' OR a.area = ?) AND (? = '' OR a.type = ?)
+    ORDER BY a.created_at DESC, a.start_date DESC, a.id DESC`).all(area, area, type, type);
+  const keyword = q.trim().toLowerCase();
+  return rows.filter(r => !keyword || [r.id, r.title, r.impact, r.access, r.type, r.site_name, areaName(r.area)]
+    .join(" ").toLowerCase().includes(keyword)).map(noticeView);
 }
 
 function getAnnouncement(db, id) {
-  const r = db.prepare(`SELECT a.*, l.name AS site_name FROM announcements a
-    LEFT JOIN locations l ON l.id = a.location_id WHERE a.id = ? AND a.published = 1`).get(id);
-  if (!r) return null;
+  const row = db.prepare(noticeQuery + " AND a.id = ?").get(id);
+  return row ? noticeView(row) : null;
+}
+
+function noticeView(r) {
   return {
     id: r.id,
     title: r.title,
     type: r.type,
     area: r.area,
     areaLabel: areaName(r.area),
+    locationId: r.location_id,
     location: r.site_name || "",
     startDate: r.start_date,
     endDate: r.end_date,
@@ -227,7 +285,7 @@ function listLocations(db) {
 function getFeedback(db, ref) {
   const row = db.prepare("SELECT * FROM feedback WHERE id = ?").get(String(ref).toUpperCase());
   if (!row) return null;
-  const history = db.prepare("SELECT status, note, actor, at FROM feedback_history WHERE feedback_id = ? ORDER BY at ASC").all(row.id);
+  const history = db.prepare("SELECT status, note, actor, at FROM feedback_history WHERE feedback_id = ? ORDER BY at ASC, id ASC").all(row.id);
   return {
     id: row.id,
     title: row.title,
@@ -244,13 +302,13 @@ function getFeedback(db, ref) {
 }
 
 function listFeedback(db, { q = "", status = "", area = "", category = "" } = {}) {
-  const rows = db.prepare("SELECT * FROM feedback ORDER BY created_at DESC").all();
-  const keyword = q.toLowerCase();
+  const rows = db.prepare(`SELECT id, title, category, area, location, description, status, created_at
+    FROM feedback WHERE (? = '' OR status = ?) AND (? = '' OR area = ?) AND (? = '' OR category = ?)
+    ORDER BY created_at DESC, id DESC`).all(status, status, area, area, category, category);
+  const keyword = q.trim().toLowerCase();
   return rows
-    .filter((r) => (status ? r.status === status : true))
-    .filter((r) => (area ? r.area === area : true))
-    .filter((r) => (category ? r.category === category : true))
-    .filter((r) => (keyword ? `${r.id} ${r.title} ${r.location} ${r.description}`.toLowerCase().includes(keyword) : true))
+    .filter(r => !keyword || [r.id, r.title, r.category, r.location, r.description, areaName(r.area)]
+      .join(" ").toLowerCase().includes(keyword))
     .map((r) => ({
       id: r.id,
       title: r.title,
@@ -275,6 +333,8 @@ function stats(db) {
 
 module.exports = {
   openDb,
+  transaction,
+  demoAccounts,
   nowIso,
   areaName,
   listAnnouncements,

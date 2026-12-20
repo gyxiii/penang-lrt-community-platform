@@ -1,147 +1,234 @@
-# MutiaraChat — Penang LRT Community Information & Feedback Platform
+# MutiaraChat Part B
 
-Part B (full-stack) implementation for **CMT322 Web Engineering & Technologies**.
-The browser-only prototype from Part A has been rebuilt as a server-rendered,
-database-backed application with authentication, role-based access control and
-three implemented security controls.
+MutiaraChat is a coursework demonstration for CMT322 Web Engineering & Technologies.
+The Penang LRT work areas, notices and reports are fictional examples. A Node.js server
+serves the pages and JSON API. Browser JavaScript renders the data from SQLite.
 
----
+[Live site](https://mutiarachat-production.up.railway.app/) ·
+[Sign in or register](https://mutiarachat-production.up.railway.app/login.html) ·
+[Deployment and persistence](#railway-deployment)
 
-## 1. Stack
+Visitors can use the map and announcements without an account or a map key.
+The credentials in the local setup section apply only to the local demo.
 
-| Layer | Choice | Why |
-|---|---|---|
-| Runtime | Node.js 22.5+ (tested on 24.11) | `node:sqlite` is built in, so there are **zero npm dependencies** |
-| HTTP | `node:http` | small, explicit routing; no framework to explain |
-| Database | SQLite (file, WAL mode) | persistent storage with **prepared statements** |
-| Auth | server-side sessions + scrypt password hashing | no third-party auth service |
-| Front end | plain HTML/CSS/JS (the Part A design system) | the prototype's look is preserved |
+## Run locally
 
-No `npm install` is required.
+Use Node.js 24 with npm. The package declares Node.js 22.5 or later and the npm scripts
+include the SQLite flag needed on early Node.js 22 releases. The lockfile pins the runtime dependencies. Use `npm ci` on a fresh checkout.
 
-## 2. Run locally
+From the repository root, run the following commands.
 
-```bash
-node --no-warnings server.js      # http://127.0.0.1:8100
+```sh
+cd partb
+npm ci
+npm start
 ```
 
-The database is created and seeded on first start at `data/app.db`.
+Open [the portal](http://127.0.0.1:8100/) in a browser with JavaScript enabled.
+Keep the terminal open while using the site. Press Ctrl+C to stop the server.
+For development, `npm run dev` restarts the server when watched code changes.
 
-### Demo accounts
+The first start creates `data/app.db` with three locations, four notices, three feedback
+reports, three fictional community events and four local demo accounts. Other browsers using the same server see the same records.
+The database directory is excluded from Git.
 
-| Role | Email | Password |
+### Local demo accounts
+
+Use [Sign in](http://127.0.0.1:8100/login.html) or the **Events** page. The following accounts apply to a fresh local database
+when both password variables are unset.
+
+| Access | Email | Local password |
 |---|---|---|
-| Project team (staff) | `staff@mutiara.local` | `Staff123!` |
+| Participant | `participant@mutiara.local` | `Participant123!` |
+| Reviewer | `reviewer@mutiara.local` | `Reviewer123!` |
+| Staff | `staff@mutiara.local` | `Staff123!` |
 | Administrator | `admin@mutiara.local` | `Admin123!` |
 
-Public visitors do not need an account: they can read announcements, use the map,
-submit feedback and track feedback by reference.
+Visitors use the public pages without signing in. Use fictional details and photos.
+Anyone with a feedback reference can retrieve the report, its attachment and its history.
 
-## 3. Configuration
+## Demonstrate the workflows
 
-| Variable | Default | Meaning |
-|---|---|---|
-| `PORT` | `8100` | HTTP port |
-| `HOST` | `0.0.0.0` | bind address |
-| `DB_FILE` | `data/app.db` | SQLite file path |
-| `SESSION_HOURS` | `8` | session lifetime |
-| `SECURE_COOKIE` | off | set to `1` behind HTTPS (adds `Secure` to cookies) |
-| `NODE_ENV` | — | `production` also enables `Secure` cookies |
+1. **Announcements and map** — Search **Announcements** for `MC-DEMO-002`. Open the
+   details and follow **View impact map** to Gelugor. Select a marker to read its
+   linked notices. Filters update both the locations and the notice count.
+2. **Feedback and tracking** — Submit a report, save the reference and look it up in
+   **Track Feedback**. The optional JPEG, PNG or WebP attachment has a 2 MiB limit.
+3. **Staff review** — Sign in as staff in another browser. Find the reference under
+   **Feedback queue**, choose a status and save a response. Repeat the public lookup
+   to see the time-stamped response. The available statuses are `Submitted`,
+   `In Progress` and `Responded`.
+4. **Publishing** — Open **Announcements** in the staff dashboard and choose
+   **Publish an announcement**. Choose an existing site in the selected area or
+   enter a new site name, latitude and longitude. For example, use Gelugor and
+   `5.3595, 100.3112`. Publish and open the public map to check the linked notice.
+5. **Accounts** — Sign in as an administrator. The **Accounts** tab lets administrators
+   create accounts for all four roles and change another user's role. A role
+   change ends that user's current sessions. Administrators cannot change their own role.
 
-## 4. Deployment
+### Event demonstration
 
-The app is a single container. HTTPS is terminated by the platform.
+Use separate browser profiles for the roles. Tabs in one profile share cookies.
 
-**Render (recommended, free tier)**
+1. Staff open **Events → Publish an event**. Enter a venue, capacity and times in Malaysia time. The three seeded briefings are fictional and can also be used while open.
+2. A participant opens **Events**, creates an account or signs in, then selects **Register**. Save the QR image or print the e-pass. Refresh **My e-passes** to check attendance.
+3. Staff select **Check in guests** on that event. Scan from a camera on HTTPS or localhost, upload the QR image or enter the code. Confirm the event before checking in. The image is decoded locally. A used pass cannot be checked in again.
+4. Under **Committee tasks**, assign a task, change progress and mark it complete. The reviewer can inspect tasks and statistics without modifying attendance or tasks.
+5. In **Reports**, select the event to export its registration, attendance and task figures. Both the CSV and the PDF omit personal pass codes and identities.
 
-1. New → Web Service → Docker → connect the repository.
-2. Root directory: `partb`.
-3. Set `SECURE_COOKIE=1` and `NODE_ENV=production`.
-4. Deploy. Render routes `PORT` automatically; the health check is `/api/health`.
+When using a production database, an administrator can create a reviewer account. Participants can register themselves. Staff are the organisers. Anonymous visitors retain the public announcement, map and feedback features.
 
-The repository root contains `render.yaml`, so **New → Blueprint → connect the repository** creates the
-service with the right root directory and environment variables in one step.
+### Map behaviour
 
-Note: the Render free plan has no persistent disk, so the SQLite file is recreated on each restart
-(the sample data is re-seeded). A paid instance with a disk mounted at `/app/data` keeps new reports.
+The bundled Leaflet library opens a locally stored schematic of Penang. **Street map**
+requests attributed OpenStreetMap tiles without a key. If tiles fail to load, the map
+returns to the schematic. Locations outside the drawing remain available in the list
+and street view. Both views need the application server for location and notice data.
 
-**Railway / Fly.io** use the same `Dockerfile`.
-**Own VPS**: run the container behind Caddy or nginx with a TLS certificate and
-set `SECURE_COOKIE=1`.
+The map uses `locationId` to match notices to sites. A site can have several notices,
+and sites at identical coordinates share a numbered marker with a plus sign.
+The sample points provide no live traffic information or official route guidance.
 
-## 5. Project structure
+## Local tests
 
+Run from `partb/`. Each suite runs independently with isolated temporary data.
+
+| Command | Coverage |
+|---|---|
+| `npm test` | 17 core API checks and 31 additional checks for permissions, sessions, request validation, image handling, coordinates, restart persistence and production configuration |
+| `npm run test:events` | Event eligibility, capacity, QR decoding, check-in and replay rejection |
+| `npm run test:tasks` | Task permissions, assignment, progress and audit trail |
+| `npm run test:analytics` | Filtered totals, CSV safety, PDF and empty events |
+| `npm run test:session` | Legacy database upgrade, HTTPS proxy settings and idle expiry |
+| `npm run test:workflow` | Publish, sign up, reserve a ticket, read a screenshot of the QR pass, check in, complete tasks, export as reviewer and handle invalid photos |
+| `npm run test:uat` | 12 Playwright scenarios for sign-in, feedback, tracking across sessions, announcement filtering, a linked map marker and sign-out |
+
+Set `UAT_EVIDENCE_DIR` to an empty folder before `npm run test:workflow` to save the local screenshots and example exports. The API suite uses temporary databases. The browser suite uses an in-memory database,
+isolated browser contexts and local requests only. It exercises the schematic.
+Check live street tiles and any hosted URL separately.
+
+Playwright is optional for running the app and the API suite. For browser tests,
+install it locally without adding a project dependency.
+
+```sh
+npm install --no-save --package-lock=false playwright@1.62.1
 ```
-partb/
-├── server.js              # HTTP server, routing, sessions, CSRF, RBAC, static files
-├── lib/
-│   ├── db.js              # schema, seed data, query helpers
-│   ├── security.js        # scrypt hashing, tokens, constant-time compare
-│   └── validate.js        # server-side input validation
-├── public/
-│   ├── index.html, announcements.html, announcement-detail.html
-│   ├── map.html, feedback.html, feedback-success.html, tracking.html
-│   ├── admin.html, login.html
-│   ├── css/               # Part A design system
-│   └── js/
-│       ├── api.js         # fetch wrapper + CSRF header + formatting
-│       ├── app.js         # announcements, homepage, detail
-│       ├── feedback-pages.js # submission, receipt, tracking
-│       ├── admin.js       # queue, filters, status updates
-│       ├── map.js         # schematic map
-│       └── login.js
-├── tests/api-test.js      # 17 end-to-end API checks
-└── data/                  # SQLite database (git-ignored)
-```
 
-## 6. API
+Windows uses installed Microsoft Edge by default. On other platforms, run
+`npx playwright install chromium` first. To use downloaded Chromium on Windows,
+run that installation command and set `$env:UAT_CHANNEL = "chromium"` in PowerShell
+before running `npm run test:uat`.
 
-| Method | Path | Access | Purpose |
+## Environment and hosting
+
+Set environment variables in the host or terminal before startup. The server reads
+`process.env` directly.
+
+| Variable | Default and effect |
+|---|---|
+| `PORT` | `8100` for the HTTP server |
+| `HOST` | `127.0.0.1` locally and `0.0.0.0` in production |
+| `DB_FILE` | `partb/data/app.db` in the repository and `/app/data/app.db` in the container |
+| `IDLE_MINUTES` | `30` minutes since the last page or API request. Health checks and static assets do not extend the session. |
+| `TRUST_HTTPS_PROXY` | `0` locally. Use `1` only behind a trusted HTTPS terminator that sets `X-Forwarded-Proto: https`. The health check is exempt. |
+| `SESSION_HOURS` | `8` hours from sign-in |
+| `SECURE_COOKIE` | `1` adds the Secure cookie flag. Production always enables it. |
+| `NODE_ENV` | `production` enables production startup checks and hides local account hints |
+| `ADMIN_PASSWORD`, `STAFF_PASSWORD` | Initial passwords for admin and staff. Set both to distinct values of 12–200 characters for a fresh production database or a customised local setup. |
+
+Initial passwords are used when creating accounts in an empty database. Changing the
+environment later leaves existing password hashes intact. Use a separate database for
+production. Startup rejects a production database containing the built-in demo passwords
+on built-in accounts.
+
+### Railway deployment
+
+The [live portal](https://mutiarachat-production.up.railway.app/) runs the frontend and Node.js 24 API
+on one HTTPS domain. The current service was deployed with the Railway CLI. Pushing to GitHub
+does not update it automatically.
+
+To reproduce the deployment from this repository, use the following service settings.
+
+1. Set the [service root](https://docs.railway.com/deployments/monorepo) to `/partb`. Set
+   [`RAILWAY_DOCKERFILE_PATH`](https://docs.railway.com/builds/dockerfiles) to
+   [`Dockerfile.railway`](Dockerfile.railway). Railway supplies the listening port.
+2. Attach a [persistent volume](https://docs.railway.com/volumes) at `/app/data`. Use a single
+   replica in the same region. The live service uses a 500 MB volume for `/app/data/app.db`.
+   [The startup script](railway-start.cjs) checks the mount and runs the app as the Node user.
+3. Set distinct `ADMIN_PASSWORD` and `STAFF_PASSWORD` values in the service's private variables
+   before the first start. Create reviewer accounts through the admin dashboard.
+4. Enable the public HTTPS domain and use `/api/health` for health checks. The
+   [live health endpoint](https://mutiarachat-production.up.railway.app/api/health)
+   should return `ok: true` and `database: "ready"`.
+5. To verify persistence, book a sample event and check in once. After a service restart,
+   sign in again and compare the original registration ID and attendance time. The e-pass
+   should still show the check-in and should no longer display the QR code.
+
+### Other deployment options
+
+The [Render Blueprint](../render.yaml) uses the generic [Dockerfile](Dockerfile).
+Keep a writable volume at `/app/data` to retain records across container replacements.
+
+GitHub Pages can serve the Part A static prototype. Part B requires a running Node.js
+service and a writable SQLite database.
+
+## JSON API
+
+The browser uses [js/api.js](public/js/api.js). Clients should first fetch
+`GET /api/auth/me`, keep the cookies and send the current `mc_csrf` cookie value
+in `X-CSRF-Token` on every POST and PATCH, including sign-in and sign-out.
+The token rotates at sign-in and sign-out. Send request bodies as JSON objects.
+The server checks the host of any supplied Origin header.
+
+In this table, **staff** includes administrators.
+
+| Method | Path | Access | Function |
 |---|---|---|---|
-| GET | `/api/health` | public | health check |
-| GET | `/api/auth/me` | public | current user + CSRF token |
-| POST | `/api/auth/login` | public | sign in (rate limited) |
-| POST | `/api/auth/logout` | signed in | destroy session |
-| GET | `/api/announcements?q&area&type` | public | filtered notices |
-| GET | `/api/announcements/:id` | public | notice detail |
-| POST | `/api/announcements` | staff | publish a notice |
-| GET | `/api/locations` | public | map locations |
-| POST | `/api/feedback` | public | submit feedback (rate limited) |
-| GET | `/api/feedback/:ref` | public | track by reference |
-| GET | `/api/feedback?q&status&area&category` | staff | queue |
-| PATCH | `/api/feedback/:ref` | staff | status update + history |
-| GET | `/api/stats` | staff | counts per status |
-| GET/POST | `/api/users` | admin | account administration |
-| GET | `/api/meta` | public | areas, categories, statuses |
+| GET | `/api/health` | Public | Check database connectivity |
+| GET | `/api/meta` | Public | Read areas, categories, statuses, notice types and the local account hint flag |
+| GET | `/api/auth/me` | Public | Read the current user or null, and the CSRF token |
+| POST | `/api/auth/register` | Anonymous | Create a participant account and sign in |
+| GET, POST | `/api/events` | Public read, staff publish | List events and publish new community briefings |
+| POST | `/api/events/:id/register` | Participant | Reserve one place and issue a QR e-pass |
+| GET | `/api/events/:id/ticket` | Participant | Show the signed-in participant’s e-pass and current status |
+| POST | `/api/events/check-in` | Staff | Verify a token and record a single admission |
+| GET, POST | `/api/tasks` | Staff, reviewers read only | List by event or assign a committee or logistics task |
+| GET | `/api/tasks/assignees` | Staff | List eligible task owners |
+| PATCH | `/api/tasks/:id` | Staff | Update assignee, deadline or completion percentage |
+| GET | `/api/analytics`, `/api/analytics/csv`, `/api/analytics/pdf` | Staff and reviewers | Aggregate event metrics with optional `?event=ID` |
+| POST | `/api/auth/login` | Public | Sign in with email and password |
+| POST | `/api/auth/logout` | Public | End the current session if present |
+| GET | `/api/announcements` | Public | Filter published notices by `q`, `area` and `type` |
+| GET | `/api/announcements/:id` | Public | Read one published notice |
+| POST | `/api/announcements` | Staff | Publish a notice, optionally with an existing `locationId` or a new `location` object containing `name`, `lat` and `lng` |
+| GET | `/api/locations` | Public | Read locations and coordinates |
+| POST | `/api/feedback` | Public | Submit a report and obtain a reference |
+| GET | `/api/feedback/:ref` | Public | Retrieve a report, optional photo and history |
+| GET | `/api/feedback` | Staff | Filter the queue by `q`, `status`, `area` and `category` |
+| PATCH | `/api/feedback/:ref` | Staff | Save `status` and `note` with a history entry |
+| GET | `/api/stats` | Staff | Read totals and counts by status |
+| GET, POST | `/api/users` | Administrator | List or create accounts |
+| PATCH | `/api/users/:id` | Administrator | Change another account's `role` |
 
-## 7. Security controls (implemented)
+## Implementation and limits
 
-1. **Password hashing** — `scrypt` with a per-user 16-byte salt; verification uses
-   `crypto.timingSafeEqual`.
-2. **Parameterised SQL** — every query uses `db.prepare(...).run/get/all` with bound
-   parameters; no string concatenation.
-3. **CSRF protection** — double-submit token: a `SameSite=Lax` cookie echoed in the
-   `X-CSRF-Token` header on every state-changing request, plus an Origin check.
-4. **Input validation and output encoding** — server-side validation with per-field
-   errors; the client renders all data through `textContent`/escaping.
-5. **Security headers** — CSP, `X-Frame-Options: DENY`, `nosniff`,
-   `Referrer-Policy: same-origin`, `Permissions-Policy`.
-6. **Session hardening** — `HttpOnly` `SameSite=Lax` cookie, 8-hour expiry,
-   server-side session records, `Secure` when deployed over HTTPS.
-7. **Rate limiting** — 8 sign-in attempts / 15 min and 20 submissions / hour per IP.
+- [server.js](server.js) serves the pages, checks permissions, sets security headers
+  and stores session IDs in HttpOnly, SameSite=Lax cookies. Sign-in is limited to
+  eight attempts per email and socket IP in 15 minutes, with a reset on success.
+  Feedback accepts up to 20 attempts per socket IP per hour. Limits live in process
+  memory, so clients behind a proxy can share a limit.
+- [lib/security.js](lib/security.js) uses scrypt with random salts and timing-safe
+  comparisons. [lib/validate.js](lib/validate.js) checks fields, dates, coordinate
+  ranges, photo signatures and decoded size.
+- [lib/db.js](lib/db.js) manages seven core tables and upgrades the two-role schema. [lib/events.js](lib/events.js) adds events and registrations. [lib/tasks.js](lib/tasks.js) adds tasks. The ten business tables use prepared statements, transactions and foreign keys where applicable.
+- [lib/analytics.js](lib/analytics.js) aggregates attendance and progress independently for both exports. Photos are stored as data URLs.
+- Public tracking requires a reference. Visitors check updates manually. The app
+  has no email delivery or live notification service. Staff can publish new
+  announcements. Editing or removing published notices is outside the current API.
 
-## 8. Tests
+## Third-party components
 
-```bash
-node --no-warnings tests/api-test.js
-```
-
-17 checks cover CSRF rejection, submission, tracking, authorisation, login,
-status updates, validation and logout.
-
-## 9. Known limitations
-
-- The map is a self-authored schematic, not a geographic service.
-- Email notification and file storage on disk are out of scope; photos are stored
-  as data URLs in SQLite (2 MB limit).
-- SQLite suits a coursework deployment; a production system would use PostgreSQL.
+- [Leaflet](https://leafletjs.com/) and [OpenStreetMap](https://www.openstreetmap.org/copyright) for the optional street map.
+- [qrcode](https://www.npmjs.com/package/qrcode) for PNG generation and [jsQR](https://github.com/cozmo/jsQR) for browser decoding.
+- [PDFKit](https://pdfkit.org/) and [Noto Sans SC](https://fontsource.org/fonts/noto-sans-sc) for the event report.
+- [pngjs](https://www.npmjs.com/package/pngjs) for automated QR image checks. [Playwright](https://playwright.dev/) is optional for browser tests.

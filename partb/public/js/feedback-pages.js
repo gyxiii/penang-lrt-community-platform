@@ -42,52 +42,62 @@
 
     const photoInput = $("feedback-photo");
     const preview = $("photo-preview");
-    if (photoInput) {
-      photoInput.addEventListener("change", async () => {
-        const file = photoInput.files && photoInput.files[0];
-        photo = null;
-        photoPending = Boolean(file);
-        setError("photo", "");
-        if (preview) preview.hidden = true;
-        if (!file) return;
-        if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
-          setError("photo", "Choose a JPG, PNG or WebP image.");
-          return;
-        }
-        if (file.size > 2 * 1024 * 1024) {
-          setError("photo", "Choose a photo no larger than 2 MB.");
-          return;
-        }
-        try {
-          const dataUrl = await new Promise((resolve, reject) => {
-            const reader = new FileReader();
-            reader.onerror = () => reject(new Error("This image could not be read."));
-            reader.onload = () => resolve(reader.result);
-            reader.readAsDataURL(file);
-          });
-          photo = { name: file.name, dataUrl };
-          if (preview) preview.hidden = false;
-          const image = $("photo-preview-image");
-          if (image) image.src = dataUrl;
-          const label = $("photo-name");
-          if (label) label.textContent = file.name;
-        } catch (error) {
-          setError("photo", error.message);
-        } finally {
-          photoPending = false;
-        }
-      });
+    const image = $("photo-preview-image");
+    const errorBox = $("feedback-errors");
+    let selection = 0;
+
+    function clearPhoto() {
+      selection++;
+      photo = null;
+      photoPending = false;
+      photoInput.value = "";
+      image.removeAttribute("src");
+      preview.hidden = true;
+      setError("photo", "");
     }
 
-    const removePhoto = $("remove-photo");
-    if (removePhoto) {
-      removePhoto.addEventListener("click", () => {
-        photo = null;
-        if (photoInput) photoInput.value = "";
-        if (preview) preview.hidden = true;
-        setError("photo", "");
-      });
-    }
+    photoInput.addEventListener("change", async () => {
+      const file = photoInput.files[0];
+      const current = ++selection;
+      photo = null;
+      preview.hidden = true;
+      photoPending = Boolean(file);
+      setError("photo", "");
+      errorBox.hidden = true;
+      if (!file) return;
+      try {
+        if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
+          throw new Error("Choose a JPG, PNG or WebP image.");
+        }
+        if (file.size > 2 * 1024 * 1024) throw new Error("Choose a photo no larger than 2 MB.");
+        const dataUrl = await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onerror = () => reject(new Error("This image could not be read."));
+          reader.onload = () => resolve(reader.result);
+          reader.readAsDataURL(file);
+        });
+        const check = new Image();
+        check.src = dataUrl;
+        await check.decode();
+        if (current !== selection) return;
+        photo = { name: file.name, dataUrl };
+        image.src = dataUrl;
+        $("photo-name").textContent = file.name;
+        preview.hidden = false;
+      } catch (error) {
+        if (current !== selection) return;
+        clearPhoto();
+        const message = error.name === "EncodingError" ? "This image could not be decoded." : error.message;
+        setError("photo", message + " The file was removed. Choose another or submit without one.");
+      } finally {
+        if (current === selection) photoPending = false;
+      }
+    });
+
+    $("remove-photo").addEventListener("click", () => {
+      clearPhoto();
+      photoInput.focus();
+    });
 
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
@@ -102,12 +112,30 @@
         photo,
       };
 
-      fields.forEach((name) => setError(name, ""));
+      errorBox.hidden = true;
+      let firstInvalid;
+      for (const name of fields) {
+        const input = $(`feedback-${name}`);
+        const value = payload[name].trim();
+        const message = input.tagName === "SELECT"
+          ? (!value ? "Choose an option." : "")
+          : (value.length < input.minLength || value.length > input.maxLength
+            ? `Enter between ${input.minLength} and ${input.maxLength} characters.` : "");
+        setError(name, message);
+        if (message && !firstInvalid) firstInvalid = input;
+      }
+      if (firstInvalid) {
+        errorBox.textContent = "Please correct the highlighted fields.";
+        errorBox.hidden = false;
+        firstInvalid.focus();
+        return;
+      }
       if (photoPending) {
         setError("photo", "Your photo is still being checked. Please try again in a moment.");
         return;
       }
 
+      setError("photo", "");
       const button = $("submit-feedback");
       submitting = true;
       if (button) {
@@ -129,7 +157,7 @@
         if (box) {
           box.textContent = error.message;
           box.hidden = false;
-          box.focus();
+          if (!error.fields) box.focus();
         }
         submitting = false;
         if (button) {
@@ -147,7 +175,11 @@
     const reference = new URLSearchParams(location.search).get("reference");
     const unavailable = $("receipt-unavailable");
 
-    get(`/api/feedback/${encodeURIComponent(reference || "")}`)
+    if (!reference) {
+      unavailable.hidden = false;
+      return;
+    }
+    get(`/api/feedback/${encodeURIComponent(reference)}`)
       .then((record) => {
         $("feedback-receipt").hidden = false;
         const refField = $("receipt-reference");
@@ -230,7 +262,10 @@
       }
     }
 
+    let latestSearch = 0;
     async function search(focus = true) {
+      const requestId = ++latestSearch;
+      input.removeAttribute("aria-invalid");
       const reference = (input.value || "").trim().toUpperCase();
       input.value = reference;
       ["tracking-result", "tracking-empty", "tracking-error"].forEach((id) => {
@@ -239,6 +274,10 @@
       });
       const errorBox = $("tracking-error");
       const announce = $("tracking-announcement");
+      announce.textContent = "";
+      const url = new URL(location.href);
+      url.searchParams.delete("reference");
+      history.replaceState(null, "", url);
 
       if (!/^MC-FB-[A-Z0-9-]{3,32}$/.test(reference)) {
         if (errorBox) {
@@ -254,14 +293,15 @@
 
       try {
         const record = await get(`/api/feedback/${encodeURIComponent(reference)}`);
+        if (requestId !== latestSearch) return;
         render(record);
         $("tracking-result").hidden = false;
-        const url = new URL(location.href);
         url.searchParams.set("reference", record.id);
         history.replaceState(null, "", url);
         if (announce) announce.textContent = `Feedback found. Current status: ${record.status}.`;
         if (focus) $("tracking-result").focus();
       } catch (error) {
+        if (requestId !== latestSearch) return;
         if (error.status === 404) {
           $("tracking-empty").hidden = false;
           if (announce) announce.textContent = "No matching feedback found.";
@@ -277,6 +317,7 @@
       search();
     });
     input.addEventListener("input", () => {
+      latestSearch++;
       const box = $("tracking-error");
       if (box) box.hidden = true;
       input.removeAttribute("aria-invalid");

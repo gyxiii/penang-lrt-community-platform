@@ -1,6 +1,15 @@
 ﻿data/
 node_modules/
 .env
+.env.*
+!.env.example
+*.db
+*.db-*
+*.sqlite
+*.sqlite3
+*.sqlite-*
+*.sqlite3-*
+.railway/
 *.log
 shots/
 docs/preview*/

@@ -1,25 +1,35 @@
 "use strict";
 /* MutiaraChat — Part B full-stack server.
- * Zero external dependencies: node:http + node:sqlite + node:crypto. */
+ * Shared session middleware and API router for community and event workflows. */
 const http = require("node:http");
 const fs = require("node:fs");
 const path = require("node:path");
-const { openDb, nowIso, listAnnouncements, getAnnouncement, listLocations, getFeedback, listFeedback, stats } = require("./lib/db");
+const { openDb, transaction, demoAccounts, nowIso, listAnnouncements, getAnnouncement, listLocations, getFeedback, listFeedback, stats } = require("./lib/db");
 const { hashPassword, verifyPassword, randomToken, safeEqual, feedbackReference } = require("./lib/security");
 const {
   AREAS, CATEGORIES, STATUSES, NOTICE_TYPES,
-  ValidationError, validateFeedback, validateStatusUpdate, validateEmail, validatePassword,
+  ValidationError, validateAnnouncement, validateFeedback, validateStatusUpdate, validateEmail, validatePassword,
 } = require("./lib/validate");
 
 const PORT = Number(process.env.PORT || 8100);
-const HOST = process.env.HOST || "0.0.0.0";
+const HOST = process.env.HOST || (process.env.NODE_ENV === "production" ? "0.0.0.0" : "127.0.0.1");
 const DB_FILE = process.env.DB_FILE || path.join(__dirname, "data", "app.db");
 const PUBLIC_DIR = path.join(__dirname, "public");
 const SESSION_MS = Number(process.env.SESSION_HOURS || 8) * 60 * 60 * 1000;
 const SECURE_COOKIE = process.env.SECURE_COOKIE === "1" || process.env.NODE_ENV === "production";
 const COOKIE = "mc_sid";
 
+const IDLE_MS = Number(process.env.IDLE_MINUTES || 30) * 60 * 1000;
+if (![SESSION_MS, IDLE_MS].every(value => Number.isFinite(value) && value > 0)) {
+  throw new Error("SESSION_HOURS and IDLE_MINUTES must be positive.");
+}
+const ROLES = ["admin", "staff", "participant", "reviewer"];
+const { initEvents, handleEvents } = require("./lib/events");
+const { initTasks, handleTasks } = require("./lib/tasks");
+const { handleAnalytics } = require("./lib/analytics");
 const db = openDb(DB_FILE);
+initEvents(db);
+initTasks(db);
 
 /* ---------- small helpers ---------- */
 
@@ -39,11 +49,14 @@ function fail(res, status, message, fields) {
 }
 
 function cookies(req) {
-  const out = {};
+  const out = Object.create(null);
   const raw = req.headers.cookie || "";
   raw.split(";").forEach((part) => {
     const i = part.indexOf("=");
-    if (i > 0) out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim());
+    if (i > 0) {
+      try { out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim()); }
+      catch { /* Ignore a malformed cookie without breaking the page. */ }
+    }
   });
   return out;
 }
@@ -78,12 +91,13 @@ function readJson(req, limit) {
       size += chunk.length;
       if (size > limit) {
         reject(Object.assign(new Error("Request body too large"), { status: 413 }));
-        req.destroy();
+        chunks.length = 0;
         return;
       }
       chunks.push(chunk);
     });
     req.on("end", () => {
+      if (size > limit) return;
       if (!chunks.length) return resolve({});
       try {
         const parsed = JSON.parse(Buffer.concat(chunks).toString("utf8"));
@@ -102,14 +116,21 @@ function readJson(req, limit) {
 function currentSession(req) {
   const sid = cookies(req)[COOKIE];
   if (!sid) return null;
-  const row = db.prepare(`SELECT s.id, s.csrf, s.expires_at, u.id AS user_id, u.email, u.name, u.role
+  const row = db.prepare(`SELECT s.id, s.csrf, s.expires_at, s.last_seen, s.created_at, u.id AS user_id, u.email, u.name, u.role
     FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id = ?`).get(sid);
   if (!row) return null;
-  if (Date.parse(row.expires_at) <= Date.now()) {
+  const now = Date.now();
+  if (Date.parse(row.expires_at) <= now || Date.parse(row.last_seen || row.created_at) + IDLE_MS <= now) {
     db.prepare("DELETE FROM sessions WHERE id = ?").run(sid);
     return null;
   }
   return row;
+}
+
+function recordActivity(session, pathname) {
+  // Loading an image, fetching CSS or polling health must not extend an idle session.
+  if (!session || pathname === "/api/health" || !(/\.html$/.test(pathname) || pathname === "/" || pathname.startsWith("/api/"))) return;
+  db.prepare("UPDATE sessions SET last_seen = ? WHERE id = ?").run(nowIso(), session.id);
 }
 
 function originAllowed(req) {
@@ -123,10 +144,13 @@ function originAllowed(req) {
 }
 
 /* Double-submit CSRF: the token lives in a readable cookie and must be echoed in a header. */
-function ensureCsrf(req, res) {
+function ensureCsrf(req, res, session) {
   const existing = cookies(req).mc_csrf;
-  if (existing) return existing;
-  const token = randomToken(24);
+  if (session ? safeEqual(existing, session.csrf) : /^[A-Za-z0-9_-]{32}$/.test(existing || "")) return existing;
+  return setCsrf(res, session ? session.csrf : randomToken(24));
+}
+
+function setCsrf(res, token) {
   const attrs = [
     `mc_csrf=${token}`,
     "Path=/",
@@ -142,13 +166,16 @@ function guardUnsafe(req, session) {
   if (!originAllowed(req)) return "Request origin rejected.";
   const header = req.headers["x-csrf-token"];
   const cookie = cookies(req).mc_csrf;
-  if (!header || !cookie || !safeEqual(header, cookie)) return "Invalid or missing CSRF token.";
+  if (!safeEqual(header, cookie) || (session && !safeEqual(header, session.csrf))) return "Invalid or missing CSRF token.";
   return null;
 }
 
 const attempts = new Map();
 function rateLimit(key, limit, windowMs) {
   const now = Date.now();
+  if (attempts.size > 1000) {
+    for (const [k, v] of attempts) if (v.reset <= now) attempts.delete(k);
+  }
   const entry = attempts.get(key);
   if (!entry || entry.reset <= now) {
     attempts.set(key, { count: 1, reset: now + windowMs });
@@ -158,7 +185,7 @@ function rateLimit(key, limit, windowMs) {
   return entry.count <= limit;
 }
 
-/* ---------- authorsation helpers ---------- */
+/* ---------- authorisation helpers ---------- */
 
 function requireRole(session, roles) {
   return Boolean(session) && roles.includes(session.role);
@@ -168,15 +195,14 @@ function requireRole(session, roles) {
 
 async function handleLogin(req, res, session) {
   const ip = req.socket.remoteAddress || "local";
-  if (!rateLimit(`login:${ip}`, 8, 15 * 60 * 1000)) return fail(res, 429, "Too many sign-in attempts. Try again later.");
-  const blocked = guardUnsafe(req, null);
-  if (blocked) return fail(res, 403, blocked);
 
   const body = await readJson(req, 8 * 1024);
   const email = validateEmail(body.email);
-  const password = typeof body.password === "string" ? body.password : "";
-  if (!email || password.length < 8) return fail(res, 400, "Enter your email address and password.");
+  const password = validatePassword(body.password);
+  if (!email || !password) return fail(res, 400, "Enter your email address and password.");
 
+  const key = `login:${ip}:${email}`;
+  if (!rateLimit(key, 8, 15 * 60 * 1000)) return fail(res, 429, "Too many sign-in attempts. Try again later.");
   const user = db.prepare("SELECT * FROM users WHERE email = ?").get(email);
   const ok = user ? verifyPassword(password, user.password_hash) : false;
   if (!ok) {
@@ -185,16 +211,45 @@ async function handleLogin(req, res, session) {
     return fail(res, 401, "Email or password is incorrect.");
   }
 
+  attempts.delete(key);
+  return beginSession(res, session, user, 200);
+}
+
+async function handleRegister(req, res, session) {
+  if (session) return fail(res, 409, "Sign out before creating another account.");
+  const body = await readJson(req, 8192);
+  if (!rateLimit("register:" + req.socket.remoteAddress, 15, 60 * 60 * 1000)) return fail(res, 429, "Please try again later.");
+  const name = typeof body.name === "string" ? body.name.trim() : "";
+  const email = validateEmail(body.email);
+  const password = validatePassword(body.password);
+  if (!email || !password || name.length < 2 || name.length > 80) return fail(res, 422, "Enter a valid name, email and password of 8–200 characters.");
+  if (body.role && body.role !== "participant") return fail(res, 403, "Only participant self-registration is available.");
+  if (db.prepare("SELECT 1 FROM users WHERE email = ?").get(email)) return fail(res, 409, "Email already registered. Sign in instead.");
+  const id = transaction(db, () => {
+    const created = db.prepare("INSERT INTO users (email, name, password_hash, role, created_at) VALUES (?, ?, ?, 'participant', ?)")
+      .run(email, name, hashPassword(password), nowIso());
+    db.prepare("INSERT INTO audit_log (actor, action, target, at) VALUES (?, 'participant.register', ?, ?)")
+      .run(email, String(created.lastInsertRowid), nowIso());
+    return created.lastInsertRowid;
+  });
+  return beginSession(res, null, { id, name, email, role: "participant" }, 201);
+}
+
+function beginSession(res, session, user, status) {
+  if (session) db.prepare("DELETE FROM sessions WHERE id = ?").run(session.id);
   const sid = randomToken(32);
   const csrf = randomToken(24);
   const expires = new Date(Date.now() + SESSION_MS).toISOString();
-  db.prepare("INSERT INTO sessions (id, user_id, csrf, created_at, expires_at) VALUES (?, ?, ?, ?, ?)")
-    .run(sid, user.id, csrf, nowIso(), expires);
+  const created = nowIso();
+  db.prepare("DELETE FROM sessions WHERE expires_at <= ? OR COALESCE(last_seen, created_at) <= ?")
+    .run(created, new Date(Date.now() - IDLE_MS).toISOString());
+  db.prepare("INSERT INTO sessions (id, user_id, csrf, created_at, last_seen, expires_at) VALUES (?, ?, ?, ?, ?, ?)")
+    .run(sid, user.id, csrf, created, created, expires);
   db.prepare("INSERT INTO audit_log (actor, action, target, at) VALUES (?, ?, ?, ?)")
     .run(user.email, "login.success", "-", nowIso());
   setCookie(res, sid, SESSION_MS);
-  const token = ensureCsrf(req, res);
-  return json(res, 200, { user: { id: user.id, email: user.email, name: user.name, role: user.role }, csrfToken: token });
+  const token = setCsrf(res, csrf);
+  return json(res, status, { user: { id: user.id, email: user.email, name: user.name, role: user.role }, csrfToken: token });
 }
 
 function publicUser(session) {
@@ -208,14 +263,13 @@ function handleLogout(req, res, session) {
       .run(session.email, "logout", "-", nowIso());
   }
   clearCookie(res);
+  setCsrf(res, randomToken(24));
   return json(res, 200, { ok: true });
 }
 
 async function handleCreateFeedback(req, res, session) {
   const ip = req.socket.remoteAddress || "local";
   if (!rateLimit(`feedback:${ip}`, 20, 60 * 60 * 1000)) return fail(res, 429, "Too many submissions. Try again later.");
-  const blocked = guardUnsafe(req, session);
-  if (blocked) return fail(res, 403, blocked);
 
   const body = await readJson(req, 3 * 1024 * 1024);
   const clean = validateFeedback(body);
@@ -226,22 +280,21 @@ async function handleCreateFeedback(req, res, session) {
     reference = feedbackReference();
   }
   const createdAt = nowIso();
-  db.prepare(`INSERT INTO feedback (id, title, category, area, location, description, photo_name, photo_data, status, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Submitted', ?)`)
-    .run(reference, clean.title, clean.category, clean.area, clean.location, clean.description,
-      clean.photo ? clean.photo.name : null, clean.photo ? clean.photo.dataUrl : null, createdAt);
-  db.prepare("INSERT INTO feedback_history (feedback_id, status, note, actor, at) VALUES (?, 'Submitted', ?, ?, ?)")
-    .run(reference, "Your report has been recorded by the portal.", "MutiaraChat", createdAt);
-  db.prepare("INSERT INTO audit_log (actor, action, target, at) VALUES (?, ?, ?, ?)")
-    .run(session ? session.email : "public", "feedback.create", reference, createdAt);
-
+  transaction(db, () => {
+    db.prepare(`INSERT INTO feedback (id, title, category, area, location, description, photo_name, photo_data, status, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Submitted', ?)`)
+      .run(reference, clean.title, clean.category, clean.area, clean.location, clean.description,
+        clean.photo ? clean.photo.name : null, clean.photo ? clean.photo.dataUrl : null, createdAt);
+    db.prepare("INSERT INTO feedback_history (feedback_id, status, note, actor, at) VALUES (?, 'Submitted', ?, ?, ?)")
+      .run(reference, "Your report has been recorded by the portal.", "MutiaraChat", createdAt);
+    db.prepare("INSERT INTO audit_log (actor, action, target, at) VALUES (?, ?, ?, ?)")
+      .run(session ? session.email : "public", "feedback.create", reference, createdAt);
+  });
   return json(res, 201, { reference, status: "Submitted", createdAt });
 }
 
 async function handleUpdateFeedback(req, res, session, reference) {
   if (!requireRole(session, ["staff", "admin"])) return fail(res, 403, "Staff sign-in required.");
-  const blocked = guardUnsafe(req, session);
-  if (blocked) return fail(res, 403, blocked);
 
   const record = getFeedback(db, reference);
   if (!record) return fail(res, 404, "Feedback reference not found.");
@@ -249,66 +302,79 @@ async function handleUpdateFeedback(req, res, session, reference) {
   const clean = validateStatusUpdate(body);
 
   const at = nowIso();
-  db.prepare("UPDATE feedback SET status = ? WHERE id = ?").run(clean.status, record.id);
-  db.prepare("INSERT INTO feedback_history (feedback_id, status, note, actor, at) VALUES (?, ?, ?, ?, ?)")
-    .run(record.id, clean.status, clean.note, session.name, at);
-  db.prepare("INSERT INTO audit_log (actor, action, target, at) VALUES (?, ?, ?, ?)")
-    .run(session.email, `feedback.status:${clean.status}`, record.id, at);
-
+  transaction(db, () => {
+    db.prepare("UPDATE feedback SET status = ? WHERE id = ?").run(clean.status, record.id);
+    db.prepare("INSERT INTO feedback_history (feedback_id, status, note, actor, at) VALUES (?, ?, ?, ?, ?)")
+      .run(record.id, clean.status, clean.note, session.name, at);
+    db.prepare("INSERT INTO audit_log (actor, action, target, at) VALUES (?, ?, ?, ?)")
+      .run(session.email, `feedback.status:${clean.status}`, record.id, at);
+  });
   return json(res, 200, getFeedback(db, record.id));
 }
 
 async function handleCreateAnnouncement(req, res, session) {
   if (!requireRole(session, ["staff", "admin"])) return fail(res, 403, "Staff sign-in required.");
-  const blocked = guardUnsafe(req, session);
-  if (blocked) return fail(res, 403, blocked);
 
   const body = await readJson(req, 32 * 1024);
-  const errors = {};
-  const title = String(body.title || "").trim();
-  if (title.length < 5 || title.length > 120) errors.title = "Title must be 5 to 120 characters.";
-  if (!NOTICE_TYPES.includes(body.type)) errors.type = "Choose a notice type.";
-  if (!Object.keys(AREAS).includes(body.area)) errors.area = "Choose an area.";
-  const start = String(body.startDate || "");
-  const end = String(body.endDate || "");
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(start)) errors.startDate = "Use YYYY-MM-DD.";
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(end) || end < start) errors.endDate = "End date must be on or after the start date.";
-  const impact = String(body.impact || "").trim();
-  const access = String(body.access || "").trim();
-  if (impact.length < 10 || impact.length > 600) errors.impact = "Impact must be 10 to 600 characters.";
-  if (access.length < 5 || access.length > 600) errors.access = "Access guidance must be 5 to 600 characters.";
-  if (Object.keys(errors).length) throw new ValidationError(errors);
-
-  const id = `MC-${Date.now().toString(36).toUpperCase()}`;
-  const locationId = body.locationId && db.prepare("SELECT 1 FROM locations WHERE id = ?").get(body.locationId) ? body.locationId : null;
-  db.prepare(`INSERT INTO announcements (id, title, type, area, location_id, start_date, end_date, impact, access, published, created_by, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`)
-    .run(id, title, body.type, body.area, locationId, start, end, impact, access, session.user_id, nowIso());
-  db.prepare("INSERT INTO audit_log (actor, action, target, at) VALUES (?, ?, ?, ?)")
-    .run(session.email, "announcement.create", id, nowIso());
+  const { title, type, area, startDate, endDate, impact, access, locationId, site } = validateAnnouncement(body);
+  if (locationId && !db.prepare("SELECT 1 FROM locations WHERE id = ? AND area = ?").get(locationId, area)) {
+    throw new ValidationError({ locationId: "Select a work area within the chosen area." });
+  }
+  const id = `MC-${randomToken(9).toUpperCase()}`;
+  const place = site ? `CS-${randomToken(9).toUpperCase()}` : locationId || null;
+  transaction(db, () => {
+    if (site) {
+      db.prepare("INSERT INTO locations (id, name, area, lat, lng) VALUES (?, ?, ?, ?, ?)")
+        .run(place, site.name, area, site.lat, site.lng);
+    }
+    db.prepare(`INSERT INTO announcements (id, title, type, area, location_id, start_date, end_date, impact, access, published, created_by, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`)
+      .run(id, title, type, area, place, startDate, endDate, impact, access, session.user_id, nowIso());
+    db.prepare("INSERT INTO audit_log (actor, action, target, at) VALUES (?, ?, ?, ?)")
+      .run(session.email, "announcement.create", id, nowIso());
+  });
   return json(res, 201, getAnnouncement(db, id));
 }
 
 async function handleCreateUser(req, res, session) {
   if (!requireRole(session, ["admin"])) return fail(res, 403, "Administrator sign-in required.");
-  const blocked = guardUnsafe(req, session);
-  if (blocked) return fail(res, 403, blocked);
 
   const body = await readJson(req, 8 * 1024);
   const email = validateEmail(body.email);
   const password = validatePassword(body.password);
-  const name = String(body.name || "").trim();
-  const role = body.role === "admin" ? "admin" : "staff";
+  const name = typeof body.name === "string" ? body.name.trim() : "";
+  const role = body.role ?? "staff";
+  if (!ROLES.includes(role)) return fail(res, 400, "Choose a valid role.");
   if (!email) return fail(res, 400, "Enter a valid email address.");
   if (!password) return fail(res, 400, "Password must be at least 8 characters.");
   if (name.length < 2 || name.length > 80) return fail(res, 400, "Enter a name of 2 to 80 characters.");
   if (db.prepare("SELECT 1 FROM users WHERE email = ?").get(email)) return fail(res, 409, "That email is already registered.");
 
-  db.prepare("INSERT INTO users (email, name, password_hash, role, created_at) VALUES (?, ?, ?, ?, ?)")
-    .run(email, name, hashPassword(password), role, nowIso());
-  db.prepare("INSERT INTO audit_log (actor, action, target, at) VALUES (?, ?, ?, ?)")
-    .run(session.email, "user.create", email, nowIso());
+  transaction(db, () => {
+    db.prepare("INSERT INTO users (email, name, password_hash, role, created_at) VALUES (?, ?, ?, ?, ?)")
+      .run(email, name, hashPassword(password), role, nowIso());
+    db.prepare("INSERT INTO audit_log (actor, action, target, at) VALUES (?, ?, ?, ?)")
+      .run(session.email, "user.create", email, nowIso());
+  });
   return json(res, 201, { email, name, role });
+}
+
+async function handleChangeRole(req, res, session, id) {
+  if (!requireRole(session, ["admin"])) return fail(res, 403, "Administrator sign-in required.");
+  const { role } = await readJson(req, 8 * 1024);
+  if (!ROLES.includes(role)) return fail(res, 400, "Choose a valid role.");
+  if (id === session.user_id) return fail(res, 409, "You cannot change your own role.");
+  const user = db.prepare("SELECT id, email, name, role FROM users WHERE id = ?").get(id);
+  if (!user) return fail(res, 404, "Account not found.");
+  if (role !== user.role) {
+    transaction(db, () => {
+      db.prepare("UPDATE users SET role = ? WHERE id = ?").run(role, id);
+      db.prepare("DELETE FROM sessions WHERE user_id = ?").run(id);
+      db.prepare("INSERT INTO audit_log (actor, action, target, at) VALUES (?, ?, ?, ?)")
+        .run(session.email, `user.role:${user.role}->${role}`, user.email, nowIso());
+    });
+  }
+  return json(res, 200, { ...user, role });
 }
 
 /* ---------- static files ---------- */
@@ -329,16 +395,26 @@ const MIME = {
 };
 
 function serveStatic(req, res, pathname, session) {
-  let rel = decodeURIComponent(pathname);
+  const decoded = decodeURIComponent(pathname);
+  if (decoded.includes("\\") || decoded.includes("\0")) return fail(res, 400, "Invalid address.");
+  let rel = path.posix.normalize(decoded);
   if (rel.endsWith("/")) rel += "index.html";
   const file = path.join(PUBLIC_DIR, path.normalize(rel));
   if (!file.startsWith(PUBLIC_DIR)) return fail(res, 403, "Forbidden");
 
-  if (rel === "/admin.html" || rel.startsWith("/admin")) {
-    if (!requireRole(session, ["staff", "admin"])) {
-      res.writeHead(302, { Location: "/login.html?next=/admin.html" });
-      return res.end();
-    }
+  const protectedPage = rel.toLowerCase();
+  const allowed = protectedPage.startsWith("/admin") ? ["admin", "staff"]
+    : protectedPage.startsWith("/operations") ? ["admin", "staff", "reviewer"] : null;
+  if (allowed && !requireRole(session, allowed)) {
+    const destination = protectedPage.startsWith("/admin") ? "/admin.html" : "/operations.html";
+    const target = !session ? "/login.html?next=" + destination :
+      session.role === "reviewer" ? "/operations.html" : "/events.html";
+    res.writeHead(302, { Location: target, "Cache-Control": "no-store" });
+    return res.end();
+  }
+  if (rel === "/vendor/jsQR.js") {
+    res.writeHead(200, { "Content-Type": MIME[".js"], "Cache-Control": "public, max-age=3600" });
+    return fs.createReadStream(require.resolve("jsqr")).on("error", () => res.destroy()).pipe(res);
   }
 
   fs.readFile(file, (err, data) => {
@@ -349,7 +425,7 @@ function serveStatic(req, res, pathname, session) {
     res.writeHead(200, {
       "Content-Type": MIME[path.extname(file).toLowerCase()] || "application/octet-stream",
       "Content-Length": data.length,
-      "Cache-Control": rel.endsWith(".html") ? "no-cache" : "public, max-age=3600",
+      "Cache-Control": rel.endsWith(".html") ? "no-store" : "public, max-age=3600",
     });
     res.end(data);
   });
@@ -358,33 +434,53 @@ function serveStatic(req, res, pathname, session) {
 /* ---------- routing ---------- */
 
 const server = http.createServer(async (req, res) => {
-  const url = new URL(req.url, `http://${req.headers.host || "localhost"}`);
-  const pathname = url.pathname;
   const method = req.method || "GET";
 
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("X-Frame-Options", "DENY");
   res.setHeader("Referrer-Policy", "same-origin");
   res.setHeader("Permissions-Policy", "geolocation=(), camera=(), microphone=()");
+  if (SECURE_COOKIE) res.setHeader("Strict-Transport-Security", "max-age=31536000");
   res.setHeader(
     "Content-Security-Policy",
-    "default-src 'self'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; " +
+    "default-src 'self'; img-src 'self' data: blob: https://tile.openstreetmap.org; style-src 'self' 'unsafe-inline'; " +
       "script-src 'self'; connect-src 'self'; font-src 'self' data:; base-uri 'none'; " +
       "form-action 'self'; frame-ancestors 'none'",
   );
 
   try {
-    if (method === "GET" || method === "HEAD") ensureCsrf(req, res);
+    const url = new URL(req.url, "http://localhost");
+    const pathname = url.pathname;
+    if (process.env.TRUST_HTTPS_PROXY === "1" && pathname !== "/api/health" &&
+        req.headers["x-forwarded-proto"] !== "https") {
+      return fail(res, 403, "HTTPS is required.");
+    }
     const session = currentSession(req);
+    if (pathname === "/operations.html" && requireRole(session, ["admin", "staff"])) {
+      res.setHeader("Permissions-Policy", "geolocation=(), camera=(self), microphone=()");
+    }
+    const token = ["GET", "HEAD"].includes(method) ? ensureCsrf(req, res, session) : null;
 
     if (pathname.startsWith("/api/")) {
+      if (!token) {
+        const blocked = guardUnsafe(req, session);
+        if (blocked) return fail(res, 403, blocked);
+      }
+      recordActivity(session, pathname);
+      const ctx = { req, res, db, session, method, pathname, url, json, fail, readJson, requireRole };
+      if (/^\/api\/events(?:\/|$)/.test(pathname)) return await handleEvents(ctx);
+      if (/^\/api\/tasks(?:\/|$)/.test(pathname)) return await handleTasks(ctx);
+      if (/^\/api\/analytics(?:\/|$)/.test(pathname)) return await handleAnalytics(ctx);
+      if (method === "POST" && pathname === "/api/auth/register") return await handleRegister(req, res, session);
       if (method === "POST" && pathname === "/api/auth/login") return await handleLogin(req, res, session);
       if (method === "POST" && pathname === "/api/auth/logout") return handleLogout(req, res, session);
       if (method === "GET" && pathname === "/api/auth/me") {
-        const token = ensureCsrf(req, res);
         return json(res, 200, { user: session ? publicUser(session) : null, csrfToken: token });
       }
-      if (method === "GET" && pathname === "/api/health") return json(res, 200, { ok: true, time: nowIso() });
+      if (method === "GET" && pathname === "/api/health") {
+        db.prepare("SELECT id FROM users LIMIT 1").get();
+        return json(res, 200, { ok: true, database: "ready", time: nowIso() });
+      }
 
       if (method === "GET" && pathname === "/api/announcements") {
         return json(res, 200, listAnnouncements(db, {
@@ -427,6 +523,8 @@ const server = http.createServer(async (req, res) => {
         if (!requireRole(session, ["staff", "admin"])) return fail(res, 403, "Staff sign-in required.");
         return json(res, 200, stats(db));
       }
+      const userMatch = pathname.match(/^\/api\/users\/(\d+)$/);
+      if (method === "PATCH" && userMatch) return await handleChangeRole(req, res, session, Number(userMatch[1]));
       if (pathname === "/api/users") {
         if (!requireRole(session, ["admin"])) return fail(res, 403, "Administrator sign-in required.");
         if (method === "GET") {
@@ -435,15 +533,17 @@ const server = http.createServer(async (req, res) => {
         if (method === "POST") return await handleCreateUser(req, res, session);
       }
       if (method === "GET" && pathname === "/api/meta") {
-        return json(res, 200, { areas: AREAS, categories: CATEGORIES, statuses: STATUSES, noticeTypes: NOTICE_TYPES });
+        return json(res, 200, { demoAccounts, areas: AREAS, categories: CATEGORIES, statuses: STATUSES, noticeTypes: NOTICE_TYPES });
       }
 
       return fail(res, 404, "Unknown API endpoint.");
     }
 
     if (method !== "GET" && method !== "HEAD") return fail(res, 405, "Method not allowed.");
+    recordActivity(session, pathname);
     return serveStatic(req, res, pathname, session);
   } catch (error) {
+    if (error instanceof URIError || error.code === "ERR_INVALID_URL") return fail(res, 400, "Invalid address.");
     if (error instanceof ValidationError) return fail(res, 422, "Please correct the highlighted fields.", error.fields);
     if (error && error.status) return fail(res, error.status, error.message);
     console.error("Unhandled error:", error);
@@ -451,8 +551,9 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
+server.on("close", () => db.close());
 server.listen(PORT, HOST, () => {
-  console.log(`MutiaraChat Part B listening on http://${HOST}:${PORT} (db: ${DB_FILE})`);
+  console.log(`MutiaraChat Part B listening on http://${HOST}:${server.address().port} (db: ${DB_FILE})`);
 });
 
 module.exports = server;

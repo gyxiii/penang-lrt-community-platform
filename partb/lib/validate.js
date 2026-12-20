@@ -55,11 +55,13 @@ function validateFeedback(input = {}) {
 
   let photo = null;
   if (input.photo) {
-    const dataUrl = String(input.photo.dataUrl || "");
+    const dataUrl = typeof input.photo.dataUrl === "string" ? input.photo.dataUrl : "";
     const name = String(input.photo.name || "").slice(0, 120);
-    if (!/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(dataUrl)) {
+    const match = /^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/]+={0,2})$/.exec(dataUrl);
+    const bytes = match && Buffer.from(match[2], "base64");
+    if (!match || bytes.toString("base64") !== match[2] || !matchesImageType(bytes, match[1])) {
       errors.photo = "Choose a JPG, PNG or WebP image.";
-    } else if (dataUrl.length > 2_800_000) {
+    } else if (bytes.length > 2 * 1024 * 1024) {
       errors.photo = "Choose a photo no larger than 2 MB.";
     } else {
       photo = { name, dataUrl };
@@ -68,6 +70,43 @@ function validateFeedback(input = {}) {
 
   if (Object.keys(errors).length) throw new ValidationError(errors);
   return { title, location, description, category, area, photo };
+}
+
+// Check magic bytes as well as the declared MIME type and decoded file size.
+function matchesImageType(bytes, type) {
+  if (type === "png") return bytes.subarray(0, 8).toString("hex") === "89504e470d0a1a0a";
+  if (type === "jpeg") return bytes.subarray(0, 3).toString("hex") === "ffd8ff";
+  return bytes.toString("latin1", 0, 4) === "RIFF" && bytes.toString("latin1", 8, 12) === "WEBP";
+}
+
+function calendarDate(value) {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const parsed = new Date(value);
+  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+}
+
+function validateAnnouncement(body) {
+  const errors = {};
+  const title = text(body.title, "title", { min: 5, max: 120, errors });
+  const type = oneOf(body.type, NOTICE_TYPES, "type", errors);
+  const area = oneOf(body.area, Object.keys(AREAS), "area", errors);
+  const impact = text(body.impact, "impact", { min: 10, max: 600, errors });
+  const access = text(body.access, "access", { min: 5, max: 600, errors });
+  const { startDate, endDate, location } = body;
+  if (!calendarDate(startDate)) errors.startDate = "Choose a valid start date.";
+  if (!calendarDate(endDate) || endDate < startDate) errors.endDate = "Choose a valid date on or after the start date.";
+  const locationId = body.locationId ?? "";
+  if (typeof locationId !== "string" || (location && locationId)) errors.locationId = "Select one location or enter new coordinates.";
+  let site = null;
+  if (location != null) {
+    const name = text(location.name, "name", { min: 2, max: 80, errors });
+    const { lat, lng } = location;
+    if (!Number.isFinite(lat) || Math.abs(lat) > 90) errors.lat = "Latitude must be between -90 and 90.";
+    if (!Number.isFinite(lng) || Math.abs(lng) > 180) errors.lng = "Longitude must be between -180 and 180.";
+    site = { name, lat, lng };
+  }
+  if (Object.keys(errors).length) throw new ValidationError(errors);
+  return { title, type, area, impact, access, startDate, endDate, locationId, site };
 }
 
 function validateStatusUpdate(input = {}) {
@@ -79,12 +118,12 @@ function validateStatusUpdate(input = {}) {
 }
 
 function validateEmail(value) {
-  const email = String(value || "").trim().toLowerCase();
+  const email = typeof value === "string" ? value.trim().toLowerCase() : "";
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) && email.length <= 160 ? email : null;
 }
 
 function validatePassword(value) {
-  const password = String(value || "");
+  const password = typeof value === "string" ? value : "";
   return password.length >= 8 && password.length <= 200 ? password : null;
 }
 
@@ -95,6 +134,7 @@ module.exports = {
   NOTICE_TYPES,
   ValidationError,
   validateFeedback,
+  validateAnnouncement,
   validateStatusUpdate,
   validateEmail,
   validatePassword,

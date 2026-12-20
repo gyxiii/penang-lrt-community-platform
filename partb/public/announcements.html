@@ -9,6 +9,7 @@
   <script src="js/app.js" defer></script>
 </head>
 <body>
+  <a class="mc-skip-link" href="#main-content">Skip to content</a>
   <header class="site-header">
     <a class="brand" href="index.html" aria-label="MutiaraChat home">
       <span class="brand-mark">MC</span>
@@ -16,22 +17,23 @@
     </a>
     <button class="menu-toggle" aria-label="Toggle navigation" aria-expanded="false">☰</button>
     <nav class="nav-links" aria-label="Main navigation">
-      <a href="index.html">Home</a><a class="active" href="announcements.html">Announcements</a><a href="map.html">Impact Map</a><a href="feedback.html">Submit Feedback</a><a href="tracking.html">Track Feedback</a><a href="admin.html">Admin</a>
+      <a href="index.html">Home</a><a class="active" href="announcements.html">Announcements</a><a href="map.html">Impact Map</a>
+      <a href="events.html">Events</a><a href="feedback.html">Submit Feedback</a><a href="tracking.html">Track Feedback</a><a href="admin.html">Admin</a>
     </nav>
   </header>
 
-  <main class="page-main">
+  <main class="page-main" id="main-content">
     <section class="page-heading">
       <p class="eyebrow">PUBLIC INFORMATION</p>
       <h1>Construction announcements</h1>
       <p>Review notices about construction activities, road access and possible community impacts.</p>
-      <div class="demo-banner"><span>ⓘ</span><div><strong>Coursework prototype</strong><p>The four built-in notices are fictional examples. Added notices are user-entered and unverified; their sources appear in the details. This prototype is not an official Penang LRT information service.</p></div></div>
+      <div class="demo-banner"><span>ⓘ</span><div><strong>Coursework prototype</strong><p>This demonstration includes sample notices and updates published by project staff. Check official Penang LRT channels for travel advice.</p></div></div>
     </section>
 
     <section class="filter-panel" aria-label="Filter announcements">
       <div class="filter-title"><div><h2>Find an announcement</h2><p>Search by keyword, area or notice type.</p></div><button class="button button-quiet" id="reset-filters" type="button">Reset filters</button></div>
       <div class="filter-controls">
-        <label class="field search-field"><span>Search</span><input type="search" id="search-input" placeholder="e.g. road access, pedestrian..." /></label>
+        <label class="field search-field"><span>Search</span><input type="search" id="search-input" placeholder="e.g. road access, MC-DEMO-002" /></label>
         <label class="field"><span>Area</span><select id="area-filter"><option value="">All areas</option><option value="george-town">George Town (sample)</option><option value="gelugor">Gelugor (sample)</option><option value="bayan-lepas">Bayan Lepas (sample)</option></select></label>
         <label class="field"><span>Notice type</span><select id="type-filter"><option value="">All types</option><option value="Road access">Road access</option><option value="Pedestrian access">Pedestrian access</option><option value="Construction schedule">Construction schedule</option><option value="General update">General update</option></select></label>
       </div>

@@ -8,7 +8,23 @@
     "node": ">=22.5.0"
   },
   "scripts": {
-    "start": "node --no-warnings server.js",
-    "dev": "node --no-warnings --watch server.js"
+    "test": "node --experimental-sqlite --no-warnings tests/run.js",
+    "test:tasks": "node --experimental-sqlite --no-warnings tests/tasks-test.cjs",
+    "test:session": "node --experimental-sqlite --no-warnings tests/session-test.cjs",
+    "test:analytics": "node --experimental-sqlite --no-warnings tests/analytics-test.cjs",
+    "test:workflow": "node --experimental-sqlite --no-warnings tests/workflow.cjs",
+    "test:events": "node --experimental-sqlite --no-warnings tests/events-test.cjs",
+    "test:uat": "node --experimental-sqlite --no-warnings tests/uat.cjs",
+    "start": "node --experimental-sqlite --no-warnings server.js",
+    "dev": "node --experimental-sqlite --no-warnings --watch server.js"
+  },
+  "dependencies": {
+    "@fontsource/noto-sans-sc": "5.3.2",
+    "jsqr": "1.4.0",
+    "pdfkit": "0.17.2",
+    "qrcode": "1.5.4"
+  },
+  "devDependencies": {
+    "pngjs": "5.0.0"
   }
 }

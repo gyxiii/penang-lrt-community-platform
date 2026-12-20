@@ -2,18 +2,38 @@
 
 ## Part B — full-stack implementation
 
-Part B lives in [`partb/`](partb/README.md): a Node.js 24 + SQLite implementation with server-side
-sessions, role-based access (public / staff / administrator), CSRF protection, input validation and a
-feedback workflow backed by a real database. The browser-only Part A prototype described below is left
-unchanged for reference.
+[**Open MutiaraChat on Railway**](https://mutiarachat-production.up.railway.app/) ·
+[Impact map](https://mutiarachat-production.up.railway.app/map.html) ·
+[Community events](https://mutiarachat-production.up.railway.app/events.html)
 
-- Run locally: `cd partb && node --no-warnings server.js` → http://127.0.0.1:8100
-- Deploy: [`render.yaml`](render.yaml) (Render Blueprint, root directory `partb`) + [`partb/Dockerfile`](partb/Dockerfile)
-- Tests: `cd partb && node --no-warnings tests/api-test.js` (17 checks)
-- Report: [`partb/docs/CMT322_PartB_Report_MutiaraChat.docx`](partb/docs/CMT322_PartB_Report_MutiaraChat.docx)
-- Task allocation: [`partb/docs/CMT322_PartB_任务分配.docx`](partb/docs/CMT322_PartB_任务分配.docx)
+The live site uses a shared database. Use fictional details for this coursework demonstration.
+Participants can create an account on the site. Local demo passwords only work on a fresh local database.
 
-The database (`partb/data/`) is created and seeded on first start and is not committed.
+**Start MutiaraChat Part B from the repository root** with Node.js 24 and npm.
+The app uses SQLite, QR passes, event operations and CSV/PDF exports. On Windows, you can also run `Start-PartB.cmd`.
+
+```sh
+cd partb
+npm ci
+npm start
+```
+
+Open [the local portal](http://127.0.0.1:8100/). Visitors can search announcements, explore
+the impact map, book a community briefing with a participant account and submit or track feedback. Staff can reply and publish notices with map
+coordinates. Administrators can also create accounts and change other users' roles.
+All browsers connected to this server share the database in `partb/data/app.db`.
+Staff manage entries and committee tasks. Reviewers have read-only event reporting access.
+
+- [Part B guide](partb/README.md) covers local accounts, the API and deployment settings.
+- Run `npm test` in `partb/` for 48 API and configuration checks. The optional
+  `npm run test:uat` and `npm run test:workflow` suites cover browser flows. See the guide for the event, task, analytics and session tests.
+- [Railway deployment](partb/README.md#railway-deployment) documents the live container, the SQLite volume and how to verify a restart.
+- [Implementation notes](partb/docs/part-b-implementation.md) cover roles, event data and deployment checks.
+- [Report draft](partb/docs/CMT322_PartB_Report_MutiaraChat.docx) and
+  [task allocation](partb/docs/CMT322_PartB_任务分配.docx) are earlier drafts from before the event module and live deployment.
+
+**Part A archive** — The root HTML files, Windows launchers and notes below cover the
+earlier browser-only prototype. Use the server above for the Part B demonstration.
 
 ## Member 3 scope correction — 28 October 2026
 

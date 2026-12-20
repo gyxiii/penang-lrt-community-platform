@@ -9,6 +9,12 @@
     envVars:
       - key: NODE_ENV
         value: production
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: STAFF_PASSWORD
+        sync: false
+      - key: TRUST_HTTPS_PROXY
+        value: "1"
       - key: SECURE_COOKIE
         value: "1"
       - key: DB_FILE

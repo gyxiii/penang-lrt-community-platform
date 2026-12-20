@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Event operations | MutiaraChat</title>
+  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/feedback.css">
+  <link rel="stylesheet" href="css/operations.css">
+  <link rel="stylesheet" href="css/analytics.css">
+  <script src="js/api.js" defer></script>
+  <script src="js/app.js" defer></script>
+  <script src="/vendor/jsQR.js" defer></script>
+  <script src="js/operations.js" defer></script>
+  <script src="js/analytics.js" defer></script>
+</head>
+<body>
+  <a class="mc-skip-link" href="#main-content">Skip to content</a>
+  <header class="site-header">
+    <a class="brand" href="index.html" aria-label="MutiaraChat home"><span class="brand-mark">MC</span><span><strong>MutiaraChat</strong><small>LRT Construction Information &amp; Community Feedback Portal</small></span></a>
+    <button class="menu-toggle" aria-label="Toggle navigation" aria-expanded="false" aria-controls="main-nav">☰</button>
+    <nav class="nav-links" id="main-nav" aria-label="Main navigation"><a href="index.html">Home</a><a href="announcements.html">Announcements</a><a href="map.html">Impact Map</a><a href="events.html">Events</a><a href="feedback.html">Submit Feedback</a><a href="tracking.html">Track Feedback</a><a href="admin.html" data-manager hidden>Admin</a></nav>
+  </header>
+  <main class="page-main mc-feedback-main" id="main-content">
+    <div class="breadcrumb"><a href="index.html">Home</a><span aria-hidden="true">/</span><a href="events.html">Events</a><span aria-hidden="true">/</span><span>Operations</span></div>
+    <section class="page-heading">
+      <p class="eyebrow">COMMUNITY EVENTS</p>
+      <h1>Event operations</h1>
+      <div class="op-line">
+        <span id="op-identity"></span>
+        <a class="text-link" href="#tasks">Committee tasks</a>
+        <a class="text-link" href="#event-analytics">Reports</a>
+        <button id="op-logout" class="button button-quiet" type="button">Sign out</button>
+      </div>
+    </section>
+    <noscript><p class="mc-message mc-message-error">Enable JavaScript to view event operations.</p></noscript>
+    <p id="op-error" class="mc-message mc-message-error" role="alert" hidden></p>
+    <div class="mc-feedback-panel op-selector">
+      <label class="field" for="op-event">Event for attendance and tasks
+        <select id="op-event"><option value="">Loading events…</option></select>
+      </label>
+      <a href="events.html#publish" class="text-link" data-manager hidden>Publish an event →</a>
+    </div>
+    <section class="mc-feedback-panel" id="check-in" data-manager hidden>
+      <div class="mc-panel-heading">
+        <div><p class="eyebrow">ATTENDANCE</p><h2>Check in a participant</h2></div>
+      </div>
+      <p class="op-hint">Scan an e-pass, choose a QR image or paste the ticket code. Images stay on this device. Confirm the event before checking in.</p>
+      <button type="button" class="button button-secondary" id="camera-toggle" aria-controls="qr-preview" aria-expanded="false">Scan with camera</button>
+      <video id="qr-preview" playsinline muted hidden aria-label="Live QR scanner"></video>
+      <form id="checkin-form" method="post" class="op-line">
+        <label class="field">QR image
+          <input id="qr-file" type="file" accept="image/png,image/jpeg,image/webp">
+        </label>
+        <label class="field">Ticket code
+          <input id="checkin-token" required autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="Paste the code from the ticket">
+        </label>
+        <button type="submit" class="button button-primary" id="checkin-submit">Check in</button>
+      </form>
+      <p id="checkin-result" class="op-message" role="status" hidden></p>
+    </section>
+    <section class="mc-feedback-panel" id="tasks">
+      <div class="mc-panel-heading">
+        <div><p class="eyebrow">COMMITTEE &amp; LOGISTICS</p><h2>Event tasks</h2></div>
+        <span id="task-count" class="tag" aria-live="polite"></span>
+      </div>
+      <details id="task-editor" data-manager hidden>
+        <summary>Assign a new task</summary>
+        <form id="task-form" class="mc-form-grid" method="post">
+          <label class="field">Task title<input id="task-title" required minlength="3" maxlength="120" placeholder="Set up the registration desk"></label>
+          <label class="field">Category<select id="task-category"><option>Logistics</option><option>Committee</option></select></label>
+          <label class="field">Assigned to<select id="task-assignee" required></select></label>
+          <label class="field">Due date<input type="date" id="task-due" required max="9999-12-31"></label>
+          <label class="field mc-field-wide">Notes (optional)<textarea id="task-details" rows="3" maxlength="1000" placeholder="List materials, quantities or delivery instructions."></textarea></label>
+          <div class="mc-field-wide"><button type="submit" class="button button-primary" id="task-create">Assign task</button></div>
+        </form>
+      </details>
+      <p class="op-hint" id="reviewer-note" hidden>You have read-only access to committee tasks and reports.</p>
+      <p class="op-message" role="status" id="task-result" hidden></p>
+      <div id="task-list" class="op-tasks"></div>
+    </section>
+    <section id="event-analytics"></section>
+  </main>
+  <footer class="site-footer"><a class="footer-brand" href="index.html">MutiaraChat</a><span>Coursework demonstration · Fictional community events</span></footer>
+</body>
+</html>

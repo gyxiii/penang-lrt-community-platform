@@ -82,7 +82,7 @@ function check(name, ok, detail = "") {
   const sessionToken = login.json && login.json.csrfToken;
 
   // 8. wrong password
-  const bad = await call("POST", "/api/auth/login", { email: "staff@mutiara.local", password: "WrongPassword1" }, { "X-CSRF-Token": token });
+  const bad = await call("POST", "/api/auth/login", { email: "staff@mutiara.local", password: "WrongPassword1" }, { "X-CSRF-Token": sessionToken });
   check("Wrong password is rejected", bad.status === 401, `status ${bad.status}`);
 
   // 9. protected reads with the session
@@ -102,7 +102,7 @@ function check(name, ok, detail = "") {
   check("Public tracking shows the new status", after.json && after.json.status === "In Progress");
 
   // 12. validation
-  const invalid = await call("POST", "/api/feedback", { title: "x", category: "Nope", area: "nowhere", location: "a", description: "short" }, { "X-CSRF-Token": token });
+  const invalid = await call("POST", "/api/feedback", { title: "x", category: "Nope", area: "nowhere", location: "a", description: "short" }, { "X-CSRF-Token": sessionToken });
   check("Invalid feedback returns field errors", invalid.status === 422 && invalid.json.fields && invalid.json.fields.title, `status ${invalid.status}`);
 
   // 13. logout
