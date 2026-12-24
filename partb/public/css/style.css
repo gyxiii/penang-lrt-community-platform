@@ -74,6 +74,9 @@ h1, h2, h3, p { margin-top: 0; }
 .tag { display: inline-flex; align-items: center; border-radius: 999px; padding: 5px 9px; font-size: .67rem; font-weight: 800; color: var(--teal-dark); background: var(--teal-soft); }
 .tag.amber { color: #92551a; background: var(--amber-soft); }
 .notice-date { color: var(--muted); font-size: .73rem; }
+.notice-phase { background: #eef2f6; color: #354d61; }
+.notice-archive { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; margin-top: 14px; font-size: .84rem; color: #435b68; }
+.notice-archive input { width: 17px; height: 17px; margin: 0; accent-color: var(--teal); }
 .notice-card h3 { font-size: 1.1rem; line-height: 1.35; margin-bottom: 10px; }.notice-card p { color: var(--muted); font-size: .85rem; margin-bottom: 18px; }
 .notice-location { color: #4e6471; font-size: .78rem; margin-bottom: 16px; }
 .help-banner { display: flex; justify-content: space-between; align-items: center; gap: 30px; margin: 58px max(8vw, 28px); padding: 34px 38px; border-radius: 22px; color: white; background: linear-gradient(115deg, #125c63, #163f55); }
@@ -93,6 +96,17 @@ h1, h2, h3, p { margin-top: 0; }
 .back-row { margin-top: 28px; }.breadcrumb { display: flex; flex-wrap: wrap; gap: 10px; color: #81919a; font-size: .78rem; margin-bottom: 25px; }.breadcrumb a { color: var(--teal); font-weight: 700; }
 .detail-main { max-width: 920px; }.detail-article { background: white; border: 1px solid var(--line); border-radius: 22px; padding: clamp(24px, 5vw, 48px); box-shadow: var(--shadow); }.detail-article h1 { font-size: clamp(2rem, 4vw, 3rem); line-height: 1.12; letter-spacing: -.045em; margin: 15px 0; }.detail-article .lead { font-size: 1.08rem; color: #526977; }.detail-article h2 { font-size: 1.1rem; margin: 28px 0 8px; }.detail-article p, .detail-article li { color: #526977; font-size: .92rem; }.detail-article ul { padding-left: 22px; }.detail-info-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 26px 0; }.info-box { padding: 14px; background: #f3f7f8; border-radius: 12px; }.info-box span { display: block; color: var(--muted); font-size: .7rem; font-weight: 750; text-transform: uppercase; letter-spacing: .06em; }.info-box strong { display: block; margin-top: 5px; font-size: .88rem; }.detail-actions { display: flex; gap: 12px; flex-wrap: wrap; }
 @media (max-width: 1260px) { .site-header { flex-wrap: wrap; }.nav-links { order: 3; width: 100%; justify-content: center; flex-wrap: wrap; }.feature-grid { grid-template-columns: repeat(3, 1fr); } }
+@media (max-width: 760px) {
+  .site-header .brand { flex: 1 1 0; }
+  .site-header .nav-links.open {
+    flex: 0 0 100%; max-height: calc(100vh - 120px); max-height: calc(100dvh - 120px);
+    flex-wrap: nowrap; justify-content: flex-start; overflow-y: auto; overscroll-behavior: contain;
+  }
+  .site-header .nav-links.open a { flex-shrink: 0; }
+}
+@media (min-width: 440px) and (max-width: 760px) and (max-height: 480px) {
+  .site-header .nav-links.open { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 @media (max-width: 760px) {
   .site-header { padding: 12px 18px; min-height: 72px; }.brand { min-width: 0; }.brand small { max-width: 220px; }.menu-toggle { display: block; }.nav-links { display: none; flex-direction: column; align-items: stretch; gap: 3px; padding: 8px 0 4px; }.nav-links.open { display: flex; }.nav-links a { width: 100%; }.hero { grid-template-columns: 1fr; padding: 48px 24px; gap: 35px; }.hero-visual { min-height: 300px; }.card-one { left: 85px; }.card-two { left: 48px; }.section { padding: 48px 22px; }.section-heading { align-items: flex-start; flex-direction: column; gap: 12px; }.feature-grid { grid-template-columns: repeat(2, 1fr); }.announcement-grid { grid-template-columns: 1fr; }.help-banner { margin: 36px 18px; padding: 26px; align-items: flex-start; flex-direction: column; }.site-footer { align-items: flex-start; flex-direction: column; padding: 22px; }.page-main { padding: 38px 18px 50px; }.filter-controls { grid-template-columns: 1fr; }.filter-title { flex-direction: column; }.detail-info-grid { grid-template-columns: 1fr; }.announcement-list .notice-card { padding: 19px; }.notice-card .card-bottom { align-items: flex-start; flex-direction: column; }
 }

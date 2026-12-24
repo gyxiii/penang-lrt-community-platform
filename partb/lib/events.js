@@ -142,13 +142,18 @@ function checkIn(db, session, body) {
   const token = typeof body.token === "string" ? body.token.trim() : "";
   if (!/^[A-Za-z0-9_-]{32}$/.test(token)) return { status: 400, error: "Enter a valid e-pass code." };
   return transaction(db, () => {
-    const row = db.prepare(`SELECT r.id, r.event_id, r.checked_in_at, e.title, e.ends_at, u.name
+    const row = db.prepare(`SELECT r.id, r.event_id, r.checked_in_at, e.title, e.starts_at, e.ends_at, u.name
       FROM registrations r JOIN events e ON e.id = r.event_id JOIN users u ON u.id = r.user_id
       WHERE r.token = ?`).get(token);
     if (!row) return { status: 404, error: "E-pass not found." };
     if (body.eventId != null && body.eventId !== row.event_id) return { status: 409, error: "This e-pass is for another event." };
     if (row.checked_in_at) return { status: 409, error: "This e-pass has already been checked in." };
     const checkedInAt = nowIso();
+    if (checkedInAt < row.starts_at) {
+      const opens = new Intl.DateTimeFormat("en-MY", { timeZone: "Asia/Kuala_Lumpur",
+        dateStyle: "medium", timeStyle: "short" }).format(new Date(row.starts_at));
+      return { status: 409, error: `Check-in opens at the start of this event (${opens} MYT). The pass is still valid.` };
+    }
     if (row.ends_at <= checkedInAt) return { status: 410, error: "This e-pass has expired." };
     db.prepare("UPDATE registrations SET checked_in_at = ?, checked_in_by = ? WHERE id = ?")
       .run(checkedInAt, session.user_id, row.id);

@@ -4,14 +4,14 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Event operations | MutiaraChat</title>
-  <link rel="stylesheet" href="css/style.css">
-  <link rel="stylesheet" href="css/feedback.css">
+  <link rel="stylesheet" href="css/style.css?v=aaa39af136">
+  <link rel="stylesheet" href="css/feedback.css?v=114b83ce56">
   <link rel="stylesheet" href="css/operations.css">
   <link rel="stylesheet" href="css/analytics.css">
   <script src="js/api.js" defer></script>
-  <script src="js/app.js" defer></script>
+  <script src="js/app.js?v=08f3bbf807" defer></script>
   <script src="/vendor/jsQR.js" defer></script>
-  <script src="js/operations.js" defer></script>
+  <script src="js/operations.js?v=0285c27b72" defer></script>
   <script src="js/analytics.js" defer></script>
 </head>
 <body>
@@ -45,6 +45,7 @@
       <div class="mc-panel-heading">
         <div><p class="eyebrow">ATTENDANCE</p><h2>Check in a participant</h2></div>
       </div>
+      <p class="op-hint" id="checkin-window"></p>
       <p class="op-hint">Scan an e-pass, choose a QR image or paste the ticket code. Images stay on this device. Confirm the event before checking in.</p>
       <button type="button" class="button button-secondary" id="camera-toggle" aria-controls="qr-preview" aria-expanded="false">Scan with camera</button>
       <video id="qr-preview" playsinline muted hidden aria-label="Live QR scanner"></video>

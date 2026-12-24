@@ -1,5 +1,6 @@
 "use strict";
-// Local browser checks for the 12 scenarios in report §6.6. Run with Node 24:
+// Local browser checks for the 12 scenarios in report §6.6 and follow-up regressions.
+// Run with Node 24:
 // npm install --no-save --package-lock=false playwright
 // npx playwright install chromium   (skip if using the default Edge on Windows)
 // node tests/uat.cjs               (set UAT_CHANNEL=chromium to choose Chromium)
@@ -62,8 +63,8 @@ async function signIn(page, password) {
 }
 
 async function run(browser, baseURL) {
-  const [staff, guest, visitor] = await Promise.all(
-    [1400, 1280, 390].map((width) => newPage(browser, baseURL, width))
+  const [staff, guest, visitor, tracking] = await Promise.all(
+    [1400, 1280, 390, 1024].map((width) => newPage(browser, baseURL, width))
   );
   const reports = staff.locator("#ad-list [data-reference]");
   const sample = "MC-FB-DEMO-002";
@@ -102,6 +103,8 @@ async function run(browser, baseURL) {
   });
 
   await check("05", "A staff update appends one history entry and displays success", async () => {
+    await tracking.goto("/tracking.html?reference=" + sample);
+    await assertText(tracking, "#report-status", "In Progress");
     await staff.click(`#ad-list [data-reference="${sample}"]`);
     await assertText(staff, "#ad-current-status", "In Progress");
     const history = staff.locator("#ad-history li");
@@ -152,6 +155,7 @@ async function run(browser, baseURL) {
     assert.equal(await reports.count(), 4);
     await visitor.click("#receipt-track");
     await assertText(visitor, "#report-reference", reference);
+    await checkResultPosition(visitor);
   });
 
   await check("09", "An unknown reference displays the empty state without prior results", async () => {
@@ -167,23 +171,222 @@ async function run(browser, baseURL) {
     const cards = guest.locator("#announcement-list article");
     await cards.nth(3).waitFor();
     await guest.fill("#search-input", "Pedestrian");
-    await guest.locator("#results-count").filter({ hasText: /^1 announcement\b/ }).waitFor();
-    assert.equal(await cards.count(), 1);
-    await assertText(guest, "#announcement-list h3", "Pedestrian access arrangement");
+    await guest.locator("#results-count").filter({ hasText: /^2 announcements\b/ }).waitFor();
+    assert.equal(await cards.count(), 2);
+    assert.deepEqual(await guest.locator("#announcement-list h3").allInnerTexts(),
+      ["Step-free path to the bus stop", "Pedestrian access arrangement"]);
   });
 
   await check("11", "Selecting the Gelugor marker opens its linked notice", async () => {
     await guest.goto("/map.html");
     await guest.click('.mc-map-pin[aria-label="View Gelugor construction details"]');
     await guest.click("#map-detail #map-read-notice");
-    await assertText(guest, "#announcement-detail h1", "Pedestrian access arrangement");
-    assert.equal(new URL(guest.url()).searchParams.get("id"), "MC-DEMO-002");
+    await assertText(guest, "#announcement-detail h1", "Step-free path to the bus stop");
+    assert.equal(new URL(guest.url()).searchParams.get("id"), "MC-DEMO-006");
   });
+
+  await regressionChecks(staff, guest, visitor, tracking, sample, note);
 
   await check("12", "After sign-out, revisiting the admin page requires sign-in", async () => {
     await staff.click("#ad-logout");
     await staff.waitForURL((url) => url.pathname === "/login.html");
     await checkRedirect(staff);
+  });
+}
+
+async function checkResultPosition(page) {
+  const title = await page.locator("#report-title").boundingBox();
+  const header = await page.locator(".site-header").boundingBox();
+  const samples = await page.locator(".mc-sample-section").boundingBox();
+  assert.ok(title.y >= header.y + header.height && title.y + title.height < page.viewportSize().height,
+    JSON.stringify({ title, header }));
+  assert.ok(title.y < samples.y);
+}
+
+async function regressionChecks(staff, guest, visitor, tracking, sample, note) {
+  await check("R1", "Staff replies refresh on a separate open tracking page without losing focus", async () => {
+    await tracking.locator("#report-response-text").filter({ hasText: note }).waitFor({ timeout: 21000 });
+    await assertText(tracking, "#report-status", "Responded");
+    await assertText(tracking, `[data-sample-reference="${sample}"] .mc-status`, "Responded");
+    await checkResultPosition(tracking);
+    const poll = tracking.waitForResponse(r => r.url().includes(sample + "?since="));
+    await tracking.click("#refresh-tracking");
+    assert.deepEqual(await (await poll).json(), { unchanged: true });
+    await tracking.fill("#tracking-reference", "MC-FB-DEMO-001");
+    assert.equal(await tracking.isVisible("#tracking-result"), false);
+    assert.equal(new URL(tracking.url()).searchParams.has("reference"), false);
+    for (const [width, height] of [[390, 844], [1280, 720], [844, 390]]) {
+      await tracking.setViewportSize({ width, height });
+      await tracking.goto("/tracking.html?reference=" + sample);
+      await assertText(tracking, "#report-reference", sample);
+      await checkResultPosition(tracking);
+      assert.equal(await tracking.evaluate(() => document.activeElement.id), "tracking-result");
+    }
+  });
+
+  await check("R2", "Home highlights current notices, and list filters survive details, back and reload", async () => {
+    await guest.goto("/");
+    await guest.locator("#home-announcements article").nth(2).waitFor();
+    assert.deepEqual(await guest.locator("#home-announcements .notice-phase").allTextContents(), Array(3).fill("Current"));
+    await guest.goto("/announcements.html");
+    await guest.selectOption("#area-filter", "gelugor");
+    await guest.selectOption("#type-filter", "Pedestrian access");
+    await guest.fill("#search-input", "walkway");
+    await guest.uncheck("#include-ended");
+    await guest.locator("#results-count").filter({ hasText: /^1 announcement\b/ }).waitFor();
+    await guest.click("#announcement-list .text-link");
+    await assertText(guest, "#announcement-detail h1", "Step-free path to the bus stop");
+    await guest.click(".detail-actions .button-secondary");
+    const verify = async () => {
+      await assertText(guest, "#announcement-list h3", "Step-free path to the bus stop");
+      assert.equal(await guest.inputValue("#search-input"), "walkway");
+      assert.equal(await guest.inputValue("#area-filter"), "gelugor");
+      assert.equal(await guest.inputValue("#type-filter"), "Pedestrian access");
+      assert.equal(await guest.isChecked("#include-ended"), false);
+    };
+    await verify();
+    await guest.reload();
+    await verify();
+    await guest.click("#reset-filters");
+    await guest.locator("#announcement-list article").nth(7).waitFor();
+    assert.equal(new URL(guest.url()).search, "");
+  });
+
+  await check("R3", "A shared map URL follows the site and notice through refresh, close and reset", async () => {
+    const selected = () => new URL(guest.url()).searchParams.get("notice");
+    await guest.goto("/map.html?notice=MC-DEMO-002");
+    await assertText(guest, "#map-detail h2", "Gelugor");
+    await guest.click("#map-fit");
+    assert.equal(selected(), null);
+    await guest.click('#map-results [data-site="CS-GT-01"]');
+    await guest.click('#map-detail [data-notice="MC-DEMO-001"]');
+    assert.equal(selected(), "MC-DEMO-001");
+    await guest.reload();
+    await assertText(guest, "#map-detail h2", "George Town");
+    assert.match(await guest.innerText("#map-detail"), /5\.414800, 100\.329000/);
+    assert.equal(await guest.getAttribute("#map-read-notice", "href"), "announcement-detail.html?id=MC-DEMO-001");
+    await guest.click("#map-detail-close");
+    assert.equal(selected(), null);
+    await guest.click('#map-results [data-site="CS-GE-01"]');
+    assert.equal(selected(), "MC-DEMO-006");
+    await guest.click("#map-reset-filters");
+    assert.equal(selected(), null);
+  });
+
+  await check("R4", "Both sites 66 metres apart can be picked from one marker without moving coordinates", async () => {
+    const notice = await staff.evaluate(() => window.MC.post("/api/announcements", {
+      title: "Gate B crossing access", type: "Pedestrian access", area: "gelugor",
+      startDate: "2026-12-25", endDate: "2027-02-01", impact: "Pedestrians should use the marked lane.",
+      access: "Follow the ramp near Gate B.", location: { name: "Gelugor Gate B", lat: 5.356410, lng: 100.302562 }
+    }));
+    for (const width of [1280, 390]) {
+      await guest.setViewportSize({ width, height: 844 });
+      await guest.goto("/map.html");
+      const group = guest.locator('.mc-map-pin[aria-label*="Gelugor"]');
+      await group.first().waitFor();
+      assert.equal(await group.count(), 1);
+      assert.ok((await group.innerText()).includes("+"));
+      await group.click();
+      const choose = id => guest.click(`#map-nearby [data-site="${id}"]`);
+      await choose(notice.locationId);
+      await assertText(guest, "#map-detail h2", "Gelugor Gate B");
+      assert.ok((await guest.innerText("#map-detail")).includes("5.356410, 100.302562"));
+      assert.equal(new URL(guest.url()).searchParams.get("notice"), notice.id);
+      assert.equal(await guest.getAttribute("#map-read-notice", "href"), "announcement-detail.html?id=" + notice.id);
+      await guest.click(".leaflet-control-zoom-out");
+      await choose("CS-GE-01");
+      await assertText(guest, "#map-detail h2", "Gelugor");
+      assert.ok((await guest.innerText("#map-detail")).includes("5.356000, 100.303000"));
+      assert.equal(new URL(guest.url()).searchParams.get("notice"), "MC-DEMO-006");
+    }
+    await guest.setViewportSize({ width: 1280, height: 900 });
+  });
+
+  await check("R5", "All menu links are reachable on both short landscape phones and portrait phones", async () => {
+    for (const [width, height] of [[740, 360], [568, 320], [390, 844], [320, 568]]) {
+      await visitor.setViewportSize({ width, height });
+      await visitor.goto("/");
+      await visitor.click(".menu-toggle");
+      const links = visitor.locator(".nav-links a");
+      assert.equal(await links.count(), 7);
+      for (const link of await links.all()) {
+        await link.scrollIntoViewIfNeeded();
+        assert.ok(await link.evaluate(el => {
+          const b = el.getBoundingClientRect();
+          return b.top >= 0 && b.bottom <= innerHeight && el.contains(document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2));
+        }), width + " " + await link.innerText());
+      }
+      await visitor.click('nav a[href="admin.html"]');
+      await visitor.locator("#login-context").waitFor();
+      assert.match(await visitor.innerText("#login-context"), /staff and administrators/i);
+    }
+  });
+
+  await check("R6", "Sign-up returns to the chosen event and only Register reserves the seat", async () => {
+    await guest.goto("/events.html");
+    await guest.locator(".ev-card").first().waitFor();
+    await guest.fill("#event-search", "Bayan Lepas");
+    const card = guest.locator(".ev-card");
+    const id = await card.getAttribute("data-event");
+    const title = await card.locator("h3").innerText();
+    await card.locator("a").click();
+    await guest.locator("#login-context").waitFor();
+    assert.equal(new URL(guest.url()).searchParams.get("eventId"), id);
+    await guest.click("#signup-toggle");
+    await guest.fill("#signup-name", "Test Attendee");
+    await guest.fill("#login-email", "attendee@example.test");
+    await guest.fill("#login-password", "SampleTest123!");
+    await guest.click("#login-submit");
+    await guest.locator(`[data-register="${id}"]`).waitFor();
+    assert.equal(await card.count(), 1);
+    assert.equal(await guest.inputValue("#event-filter"), "selected");
+    assert.equal(await card.locator("h3").innerText(), title);
+    assert.equal(await guest.locator("[data-ticket]").count(), 0);
+    await guest.click(`[data-register="${id}"]`);
+    await guest.locator("#ticket-qr").waitFor();
+    await assertText(guest, "#pass-title", title);
+    await guest.click("#ticket-close");
+    await guest.reload();
+    await guest.locator(`[data-ticket="${id}"]`).waitFor();
+  });
+
+  await check("R7", "A participant gets clear guidance at protected links and can open My e-passes", async () => {
+    for (const destination of ["admin", "operations"]) {
+      await guest.goto("/" + destination + ".html");
+      await guest.locator("#event-access").waitFor();
+      assert.equal(new URL(guest.url()).searchParams.get("access"), destination);
+      assert.match(await guest.innerText("#event-access"), /participant/i);
+      assert.equal(await guest.locator("#ad-list, #op-error").count(), 0);
+    }
+    await guest.click('nav a[href="events.html?view=mine"]');
+    await guest.locator(".ev-card [data-ticket]").waitFor();
+    assert.equal(await guest.inputValue("#event-filter"), "mine");
+    assert.equal(await guest.locator(".ev-card").count(), 1);
+    await guest.click("#events-logout");
+    await guest.locator("#events-login").waitFor();
+    await checkRedirect(guest);
+    await guest.fill("#login-email", "attendee@example.test");
+    await guest.fill("#login-password", "SampleTest123!");
+    await guest.click("#login-submit");
+    await guest.locator("#event-access").waitFor();
+    assert.match(await guest.innerText("#event-access"), /staff and administrators/i);
+    assert.equal(new URL(guest.url()).searchParams.get("access"), "admin");
+  });
+
+  await check("R8", "Existing participants return to the right session after signing in", async () => {
+    await visitor.goto("/events.html");
+    await visitor.locator(".ev-card").first().waitFor();
+    await visitor.fill("#event-search", "George Town");
+    const id = await visitor.locator(".ev-card").getAttribute("data-event");
+    await visitor.click(".ev-card a");
+    await visitor.fill("#login-email", "attendee@example.test");
+    await visitor.fill("#login-password", "SampleTest123!");
+    await visitor.click("#login-submit");
+    await visitor.locator(`[data-register="${id}"]`).waitFor();
+    assert.equal(await visitor.locator(".ev-card").count(), 1);
+    await visitor.goto("/events.html?eventId=999999");
+    await visitor.locator("#event-message").waitFor();
+    assert.match(await visitor.innerText("#event-message"), /unavailable/i);
   });
 }
 
@@ -196,14 +399,14 @@ async function main() {
     browser = await chromium.launch({ channel, headless: true });
     console.log(`Local UAT: ${baseURL}, ${channel || "chromium"} ${browser.version()}, Node ${process.version}`);
     await run(browser, baseURL);
-    assert.equal(passed, 12);
+    assert.equal(passed, 20);
   } finally {
     try {
       if (browser) await browser.close();
     } finally {
       server.close();
       server.closeAllConnections();
-      console.log(`${passed}/12 local browser scenarios passed`);
+      console.log(`${passed}/20 local browser scenarios passed`);
     }
   }
 }

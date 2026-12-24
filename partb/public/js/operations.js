@@ -246,10 +246,13 @@
   async function init() {
     const { user } = await get("/api/auth/me");
     if (!user || !["staff", "admin", "reviewer"].includes(user.role)) {
-      location.replace(user ? "events.html" : "login.html?next=/operations.html");
+      location.replace(user ? "events.html?access=operations" : "login.html?next=/operations.html");
       return;
     }
     manager = user.role !== "reviewer";
+    if (!manager && new URLSearchParams(location.search).get("access") === "admin") {
+      message("op-error", "Reviewers can read event tasks and reports here. The dashboard is for project staff and administrators.");
+    }
     $("op-identity").textContent = `${user.name} · ${user.role}`;
     $("reviewer-note").hidden = manager;
     $("op-logout").addEventListener("click", async () => {
@@ -268,6 +271,12 @@
     const requested = new URLSearchParams(location.search).get("eventId");
     if (events.some((e) => String(e.id) === requested)) picker.value = requested;
     if (manager) {
+      function showWindow() {
+        const event = events.find(e => String(e.id) === picker.value);
+        $("checkin-window").textContent = `Check-in window: ${dateTimeLabel(event.startsAt)} – ${dateTimeLabel(event.endsAt)}. Only tickets for this session are accepted.`;
+      }
+      showWindow();
+      picker.addEventListener("change", showWindow);
       people = assignees;
       setupManager();
       document.querySelectorAll("[data-manager]").forEach((el) => { el.hidden = false; });

@@ -408,7 +408,8 @@ function serveStatic(req, res, pathname, session) {
   if (allowed && !requireRole(session, allowed)) {
     const destination = protectedPage.startsWith("/admin") ? "/admin.html" : "/operations.html";
     const target = !session ? "/login.html?next=" + destination :
-      session.role === "reviewer" ? "/operations.html" : "/events.html";
+      session.role === "reviewer" ? "/operations.html?access=admin" :
+        "/events.html?access=" + (destination === "/admin.html" ? "admin" : "operations");
     res.writeHead(302, { Location: target, "Cache-Control": "no-store" });
     return res.end();
   }
@@ -466,7 +467,9 @@ const server = http.createServer(async (req, res) => {
         const blocked = guardUnsafe(req, session);
         if (blocked) return fail(res, 403, blocked);
       }
-      recordActivity(session, pathname);
+      // A tracking tab left open must not keep a signed-in session alive.
+      const trackingPoll = method === "GET" && pathname.startsWith("/api/feedback/") && url.searchParams.has("since");
+      if (!trackingPoll) recordActivity(session, pathname);
       const ctx = { req, res, db, session, method, pathname, url, json, fail, readJson, requireRole };
       if (/^\/api\/events(?:\/|$)/.test(pathname)) return await handleEvents(ctx);
       if (/^\/api\/tasks(?:\/|$)/.test(pathname)) return await handleTasks(ctx);
@@ -513,6 +516,13 @@ const server = http.createServer(async (req, res) => {
         const reference = decodeURIComponent(feedbackMatch[1]);
         if (!/^MC-FB-[A-Z0-9-]{3,32}$/i.test(reference)) return fail(res, 400, "That reference is not in the expected format.");
         if (method === "GET") {
+          // Every staff update appends a history row, even when the status stays the same.
+          // Avoid loading and sending the entire photo on each unchanged poll.
+          const since = url.searchParams.get("since");
+          if (/^[1-9]\d{0,8}$/.test(since)) {
+            const count = db.prepare("SELECT COUNT(*) AS n FROM feedback_history WHERE feedback_id = ?").get(reference.toUpperCase()).n;
+            if (count === Number(since)) return json(res, 200, { unchanged: true });
+          }
           const record = getFeedback(db, reference);
           return record ? json(res, 200, record) : fail(res, 404, "No feedback found for that reference.");
         }

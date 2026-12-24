@@ -193,7 +193,7 @@
     try {
       const updated = await patch(`/api/feedback/${encodeURIComponent(state.selected)}`, { status, note });
       renderRecord(updated);
-      showSuccess($("ad-update-success"), "Status saved. The public tracking page shows this update immediately.");
+      showSuccess($("ad-update-success"), "Status saved. Open tracking pages check for updates every 15 seconds while visible.");
       await Promise.all([loadStats(), loadQueue()]).catch(showError);
     } catch (err) {
       showError(err, error);
@@ -269,7 +269,7 @@
         </div>
         <h3>${escapeHTML(item.title)}</h3>
         <p>${escapeHTML(item.impact)}</p>
-        <small>${escapeHTML(item.location || item.areaLabel)} · ${escapeHTML(item.startDate)} → ${escapeHTML(item.endDate)}</small>
+        <small>${escapeHTML(item.location || item.areaLabel)} · ${escapeHTML(item.startDate)} → ${escapeHTML(item.endDate)} · ${escapeHTML(item.phase)}</small>
         <a class="text-link" href="announcement-detail.html?id=${encodeURIComponent(item.id)}">View public notice →</a>
       </article>`).join("");
   }
@@ -400,7 +400,7 @@
       const { user } = await get("/api/auth/me");
       if (!user || !["staff", "admin"].includes(user.role)) {
         location.replace(!user ? "/login.html?next=/admin.html" :
-          user.role === "reviewer" ? "/operations.html" : "/events.html");
+          user.role === "reviewer" ? "/operations.html?access=admin" : "/events.html?access=admin");
         return;
       }
       state.user = user;

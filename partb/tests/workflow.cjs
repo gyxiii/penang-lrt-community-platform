@@ -96,6 +96,7 @@ async function run() {
   await staff.selectOption("#op-event", id);
   await staff.setInputFiles("#qr-file", { name: "pass.png", mimeType: "image/png", buffer: qr });
   await staff.waitForFunction(token => document.querySelector("#checkin-token").value === token, code);
+  assert.match(await staff.innerText("#checkin-window"), /Check-in window: .*MYT .*MYT/);
   check("Staff read the participant's actual on-screen QR image", await staff.inputValue("#checkin-token") === code);
   await staff.click("#checkin-submit");
   await staff.locator("#checkin-result").filter({hasText:"Checked in Sample Resident"}).waitFor();

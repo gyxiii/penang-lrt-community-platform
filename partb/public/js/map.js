@@ -8,7 +8,7 @@
   const area = $("map-area");
   const type = $("map-type");
   const coords = (site) => [site.lat, site.lng];
-  const samePoint = (a, b) => a.lat === b.lat && a.lng === b.lng;
+  const pinSize = 35;
   const kind = (notice) => {
     if (notice.type === "Road access") return "mc-road";
     if (notice.type === "Pedestrian access") return "mc-walk";
@@ -17,6 +17,7 @@
 
   let map, markers, schematic, streets, bounds, streetTimer;
   let sites = [], results = [], selected = null, activeNotice = null;
+  let pickedTogether = [];
 
   function setupMap() {
     bounds = L.latLngBounds([[5.255, 100.19], [5.46, 100.435]]);
@@ -44,6 +45,7 @@
     $("map-fit").addEventListener("click", () => select(null));
     map.on("resize", () => fitResults());
     setLayer(false);
+    map.on("zoomend", () => renderMarkers());
   }
 
   function streetError() {
@@ -59,9 +61,9 @@
     if (!online) schematic.addTo(map);
     $("map-street").setAttribute("aria-pressed", String(online));
     $("map-schematic").setAttribute("aria-pressed", String(!online));
-    renderMarkers(online);
     fitResults(online);
     if (online) streets.addTo(map);
+    renderMarkers(online);
     if (message) $("map-status").textContent = message;
   }
 
@@ -80,29 +82,35 @@
 
   function renderMarkers(online = map.hasLayer(streets)) {
     markers.clearLayers();
-    const groups = new Map();
+    // Compare projected hit areas. Markers can overlap even at different coordinates.
+    const groups = [];
     let outside = 0;
-    for (const site of results) {
+    const ordered = selected ? [selected, ...results.filter(site => site !== selected)] : results;
+    for (const site of ordered) {
       if (!online && !bounds.contains(coords(site))) {
         outside++;
         continue;
       }
-      const key = coords(site).join(",");
-      if (!groups.has(key)) groups.set(key, []);
-      groups.get(key).push(site);
+      const point = map.project(coords(site));
+      const hit = groups.find(({ anchor }) => Math.abs(anchor.x - point.x) < pinSize + 6 &&
+        Math.abs(anchor.y - point.y) < pinSize + 6);
+      if (hit) hit.group.push(site);
+      else groups.push({ anchor: point, group: [site] });
     }
-    for (const group of groups.values()) {
+    for (const { group } of groups) {
       const active = group.includes(selected);
       const site = active ? selected : group[0];
+      if (active) renderNearby([...new Set([...group, ...pickedTogether])]);
       const notice = active ? activeNotice : site.notices[0];
       const icon = L.divIcon({
         className: `mc-map-pin ${kind(notice)}${active ? " selected" : ""}`,
-        iconSize: [35, 35], iconAnchor: [17, 35],
+        iconSize: [pinSize, pinSize], iconAnchor: [17, pinSize],
         html: `<span class="mc-map-pin-core"><span>${site.number}${group.length > 1 ? "+" : ""}</span></span>`
       });
       const title = group.map((s) => s.name).join(" / ");
+      const open = () => select(site, notice.id, true, group);
       const marker = L.marker(coords(site), { icon, title, keyboard: true, zIndexOffset: active ? 1000 : 0 })
-        .addTo(markers).on("click", () => select(site));
+        .addTo(markers).on("click", open);
       const pin = marker.getElement();
       pin.setAttribute("aria-label", `View ${title} construction details`);
       pin.setAttribute("aria-pressed", String(active));
@@ -110,7 +118,7 @@
         if (event.key !== "Enter" && event.key !== " ") return;
         event.preventDefault();
         event.stopPropagation();
-        select(site);
+        open();
       });
     }
     $("map-status").textContent = outside
@@ -127,9 +135,19 @@
         <span class="mc-map-card-top"><span>${safe(site.id)}</span><span class="mc-map-card-count">${site.notices.length} notice${site.notices.length === 1 ? "" : "s"}</span></span>
         <strong class="mc-map-card-title">${site.number}. ${safe(site.name)}</strong>
         <span class="mc-map-card-type"><i class="mc-map-dot ${kind(notice)}"></i>${safe(notice.type)} · ${safe(site.areaLabel)}</span>
-        <span class="mc-map-card-date">${safe(notice.title)}</span>
+        <span class="mc-map-card-date">${safe(notice.phase)} · ${safe(notice.title)}</span>
       </button>`;
     }).join("") || '<div class="mc-map-empty"><h3>No matching work areas</h3><p>Try another keyword or reset the filters.</p></div>';
+  }
+
+  function renderNearby(group) {
+    const chooser = $("map-nearby");
+    if (!chooser) return;
+    chooser.hidden = group.length < 2;
+    chooser.innerHTML = chooser.hidden ? "" : "<span>Choose a location</span>" +
+      group.slice().sort((a, b) => a.number - b.number).map(site =>
+        `<button type="button" data-site="${safe(site.id)}" aria-pressed="${site === selected}">${site.number}. ${safe(site.name)}</button>`
+      ).join("");
   }
 
   function renderDetail() {
@@ -139,9 +157,6 @@
       return;
     }
     const site = selected, notice = activeNotice;
-    const nearby = results.filter((s) => samePoint(site, s));
-    const otherSites = nearby.length < 2 ? "" : `<div class="mc-map-notice-picker"><span>At this point</span>
-      ${nearby.map((s) => `<button type="button" data-site="${safe(s.id)}" aria-pressed="${s === site}">${s.number}. ${safe(s.name)}</button>`).join("")}</div>`;
     const picker = site.notices.length < 2 ? "" : `<div class="mc-map-notice-picker"><span>Linked notices</span>
       ${site.notices.map((n) => `<button type="button" data-notice="${safe(n.id)}" aria-pressed="${n === notice}">${safe(n.id)}</button>`).join("")}</div>`;
     panel.innerHTML = `
@@ -151,25 +166,32 @@
         <button type="button" class="mc-map-detail-close" id="map-detail-close" aria-label="Close location details">×</button>
       </div>
       ${site.note ? `<p class="mc-map-detail-summary">${safe(site.note)}</p>` : ""}
-      ${otherSites}${picker}
+      <div class="mc-map-notice-picker" id="map-nearby" hidden></div>${picker}
       <article class="mc-map-notice">
         <div class="notice-meta"><span class="tag">${safe(notice.type)} · ${safe(notice.id)}</span>
-          <span class="notice-date">${safe(periodLabel(notice.startDate, notice.endDate))}</span></div>
+          <span class="notice-date">${safe(notice.phase)} · ${safe(periodLabel(notice.startDate, notice.endDate))}</span></div>
         <h3>${safe(notice.title)}</h3>
         <p class="mc-map-impact-text">${safe(notice.impact)}</p>
         <p class="mc-map-impact-text"><strong>Access</strong><br>${safe(notice.access)}</p>
         <a class="text-link" id="map-read-notice" href="announcement-detail.html?id=${encodeURIComponent(notice.id)}">Read full announcement →</a>
       </article>`;
+    renderNearby(pickedTogether);
     panel.scrollTop = 0;
   }
 
-  function select(site, noticeId, focus = true) {
+  function select(site, noticeId, focus = true, group = []) {
     selected = site;
+    // Keep a clicked group's choices available even when auto-zoom separates the pins.
+    pickedTogether = group;
     activeNotice = site && (site.notices.find((n) => n.id === noticeId) || site.notices[0]);
+    const url = new URL(location.href);
+    if (activeNotice) url.searchParams.set("notice", activeNotice.id);
+    else url.searchParams.delete("notice");
+    if (url.href !== location.href) history.replaceState(null, "", url);
     renderList();
     renderDetail();
-    renderMarkers();
     fitResults();
+    renderMarkers();
     if (site && focus) {
       const card = $("map-results").querySelector('[aria-pressed="true"]');
       card?.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
@@ -210,7 +232,7 @@
       $("map-results").addEventListener("click", chooseSite);
       panel.addEventListener("click", (event) => {
         if (event.target.closest("[data-site]")) return chooseSite(event);
-        if (event.target.dataset.notice) select(selected, event.target.dataset.notice);
+        if (event.target.dataset.notice) select(selected, event.target.dataset.notice, true, pickedTogether);
         if (event.target.closest("#map-detail-close")) {
           const index = results.indexOf(selected);
           select(null);
@@ -229,7 +251,12 @@
 
   function chooseSite(event) {
     const button = event.target.closest("[data-site]");
-    if (button) select(results.find((s) => s.id === button.dataset.site));
+    if (!button) return;
+    const site = results.find(s => s.id === button.dataset.site);
+    const group = button.closest("#map-nearby")
+      ? Array.from($("map-nearby").querySelectorAll("[data-site]"), b => results.find(s => s.id === b.dataset.site))
+      : [];
+    if (site) select(site, undefined, true, group);
   }
 
   document.addEventListener("DOMContentLoaded", init);

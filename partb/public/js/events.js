@@ -8,6 +8,9 @@
   const search = $("event-search");
   const form = $("event-form");
   const login = "login.html?next=events.html";
+  const params = new URLSearchParams(location.search);
+  const requestedId = params.get("eventId");
+  let initialView = true;
   const formatter = (options) => new Intl.DateTimeFormat("en-MY", { timeZone: "Asia/Kuala_Lumpur", ...options });
   const month = formatter({ month: "short" });
   const day = formatter({ day: "2-digit" });
@@ -45,6 +48,20 @@
     if (participant && !filter.querySelector('[value="mine"]')) {
       filter.add(new Option("My e-passes", "mine"));
     }
+    const access = params.get("access");
+    if (participant && (access === "admin" || access === "operations")) {
+      $("event-access").hidden = false;
+      $("event-access").textContent = access === "admin"
+        ? "The dashboard is for project staff and administrators. You’re signed in as a participant. You can register here or select My e-passes below."
+        : "Participants cannot access event operations. You can book a session here and show your e-pass at the entrance.";
+    }
+    if (participant) {
+      const admin = document.querySelector('nav a[href="admin.html"]');
+      if (admin) {
+        admin.textContent = "My e-passes";
+        admin.href = "events.html?view=mine";
+      }
+    }
   }
 
   function controls(event) {
@@ -59,7 +76,7 @@
     if (user?.role === "participant") {
       action = `<button class="button button-primary" data-register="${event.id}" type="button">Register</button>`;
     } else if (!user) {
-      action = `<a class="button button-secondary" href="${login}">Sign in to register</a>`;
+      action = `<a class="button button-secondary" href="${login}&amp;eventId=${event.id}">Sign in to register</a>`;
     } else if (staff) {
       action = `<a class="text-link" href="operations.html?eventId=${event.id}#check-in">Check in guests →</a>`;
     }
@@ -69,6 +86,7 @@
   function render() {
     const query = search.value.trim().toLowerCase();
     const visible = events.filter((event) => {
+      if (filter.value === "selected" && String(event.id) !== requestedId) return false;
       if (filter.value === "mine" && !event.registered) return false;
       if (filter.value === "past" && !event.ended) return false;
       if (filter.value === "upcoming" && event.ended) return false;
@@ -77,7 +95,9 @@
     $("event-count").textContent = `${visible.length} session${visible.length === 1 ? "" : "s"} · Malaysia time`;
     $("event-list").innerHTML = visible.map((event) => {
       const date = new Date(event.startsAt);
-      return `<article class="ev-card" data-event="${event.id}">
+      const confirm = filter.value === "selected" && user?.role === "participant" &&
+        !event.registered && !event.ended && event.remaining > 0;
+      return `<article class="ev-card" data-event="${event.id}" tabindex="-1">
         <div class="ev-date" aria-hidden="true"><span>${month.format(date).toUpperCase()}</span><strong>${day.format(date)}</strong></div>
         <div class="ev-info">
           <h3>${safe(event.title)}</h3>
@@ -85,7 +105,7 @@
           <p>${safe(event.venue)}</p>
         </div>
         <p class="ev-description">${safe(event.description)}</p>
-        <div class="ev-controls">${controls(event)}</div>
+        <div class="ev-controls">${controls(event)}${confirm ? "<p>Choose Register to reserve your seat.</p>" : ""}</div>
       </article>`;
     }).join("") || '<p class="ev-alert">No matching sessions. Try a different view or keyword.</p>';
   }
@@ -99,13 +119,30 @@
     user = me.user;
     events = await get("/api/events");
     sessionBar();
+    const chosen = events.find(e => String(e.id) === requestedId);
+    if (initialView && chosen) {
+      search.value = "";
+      filter.add(new Option("Selected session", "selected"));
+      filter.value = "selected";
+      if (!user) $("events-login").href = login + "&eventId=" + chosen.id;
+    } else if (initialView && requestedId) {
+      message("This session is unavailable. Choose another session below.", true);
+    } else if (initialView && user?.role === "participant" && params.get("view") === "mine") {
+      filter.value = "mine";
+    }
     render();
+    if (initialView && chosen) {
+      const card = $("event-list").querySelector("article");
+      card.focus({ preventScroll: true });
+      card.scrollIntoView({ block: "start", behavior: "instant" });
+    }
+    initialView = false;
   }
 
   function showTicket(data) {
     ticket = data;
     const status = ticket.checkedInAt ? "Checked in · " + dateTimeLabel(ticket.checkedInAt)
-      : ticket.ended ? "Expired · This event has ended." : "Registered · Show this code at the entrance.";
+      : ticket.ended ? "Expired · This event has ended." : "Registered · Check-in runs from the listed start time until the session ends.";
     $("ticket-body").innerHTML = `
       <h2 id="pass-title">${safe(ticket.title)}</h2>
       <p>${period(ticket)}<br>${safe(ticket.venue)}</p>
@@ -145,7 +182,7 @@
         render();
       }
     } catch (error) {
-      if (error.status === 403) return location.replace(login);
+      if (error.status === 403) return location.replace(login + "&eventId=" + encodeURIComponent(id));
       if (dialog.open) $("ticket-message").textContent = error.message;
       else {
         message(error.message, true);
@@ -206,8 +243,21 @@
       location.replace("events.html");
     } catch (error) { message(error.message, true); }
   });
-  search.addEventListener("input", render);
-  filter.addEventListener("change", render);
+  function changeView(event) {
+    if (event.target === search && filter.value === "selected") filter.value = "all";
+    if (filter.value !== "selected") {
+      filter.querySelector('[value="selected"]')?.remove();
+      $("events-login").href = login;
+    }
+    const url = new URL(location.href);
+    if (filter.value !== "selected") url.searchParams.delete("eventId");
+    if (filter.value === "mine") url.searchParams.set("view", "mine");
+    else url.searchParams.delete("view");
+    history.replaceState(null, "", url);
+    render();
+  }
+  search.addEventListener("input", changeView);
+  filter.addEventListener("change", changeView);
   async function refresh() {
     if (busy) return;
     $("event-refresh").disabled = true;

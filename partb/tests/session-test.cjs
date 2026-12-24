@@ -52,6 +52,8 @@ async function run() {
   await read("/css/style.css");
   await read("/api/health");
   check("Static assets and health checks do not prolong a session", row().last_seen === previous);
+  const poll = await read("/api/feedback/MC-FB-DEMO-002?since=2");
+  check("Background status checks do not prolong a session", poll.status === 200 && row().last_seen === previous);
   const queue = await read("/api/feedback");
   check("Active use refreshes the inactivity timer", queue.status === 200 && row().last_seen > previous);
   update.run(new Date(Date.now() - 31 * 60000).toISOString(), id);

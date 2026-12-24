@@ -5,10 +5,17 @@
   const $ = (id) => document.getElementById(id);
 
   const params = new URLSearchParams(location.search);
+  const next = (params.get("next") || "").replace(/^\//, "");
+  const eventId = next === "events.html" && /^[1-9]\d{0,14}$/.test(params.get("eventId"))
+    ? params.get("eventId") : "";
   function nextTarget(role) {
-    const next = (params.get("next") || "").replace(/^\//, "");
-    if (role === "participant") return "/events.html";
-    if (next === "events.html") return "/events.html";
+    if (next === "events.html") return "/events.html" + (eventId ? "?eventId=" + eventId : "");
+    if (role === "participant") {
+      if (next === "admin.html") return "/events.html?access=admin";
+      if (next === "operations.html") return "/events.html?access=operations";
+      return "/events.html";
+    }
+    if (role === "reviewer" && next === "admin.html") return "/operations.html?access=admin";
     if (role === "reviewer" || next === "operations.html") return "/operations.html";
     return "/admin.html";
   }
@@ -18,6 +25,16 @@
     const button = $("login-submit");
     const toggle = $("signup-toggle");
     let registering = params.get("mode") === "register";
+    const context = $("login-context");
+    if (next === "admin.html") {
+      context.textContent = "The dashboard is for project staff and administrators. Participant accounts can book events and view e-passes.";
+    } else if (next === "operations.html") {
+      context.textContent = "Event operations are for staff, administrators and reviewers. Participants can manage e-passes on the Events page.";
+    } else if (eventId) {
+      context.textContent = "We’ll return you to your selected session. Choose Register there to reserve your seat.";
+      $("signup-hint").textContent = "Use a fictional email and a password of at least eight characters. Creating an account does not reserve a seat.";
+    }
+    context.hidden = !context.textContent;
 
     function setMode() {
       $("signup-name-field").hidden = $("signup-hint").hidden = !registering;

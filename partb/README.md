@@ -28,9 +28,15 @@ Open [the portal](http://127.0.0.1:8100/) in a browser with JavaScript enabled.
 Keep the terminal open while using the site. Press Ctrl+C to stop the server.
 For development, `npm run dev` restarts the server when watched code changes.
 
-The first start creates `data/app.db` with three locations, four notices, three feedback
+The first start creates `data/app.db` with three locations, eight notices, three feedback
 reports, three fictional community events and four local demo accounts. Other browsers using the same server see the same records.
 The database directory is excluded from Git.
+
+The original notices (`MC-DEMO-001` to `004`) retain their dates and links. On the first
+start with this release, a database with the standard locations also gets four sample
+notices (`MC-DEMO-005` to `008`). Three are current and one starts a week later.
+Existing IDs are preserved and restarting the server does not reset dates. The end date
+includes the full day in Malaysia. Home shows only current or upcoming work.
 
 ### Local demo accounts
 
@@ -49,14 +55,16 @@ Anyone with a feedback reference can retrieve the report, its attachment and its
 
 ## Demonstrate the workflows
 
-1. **Announcements and map** — Search **Announcements** for `MC-DEMO-002`. Open the
+1. **Announcements and map** — Search **Announcements** for `MC-DEMO-006`. Open the
    details and follow **View impact map** to Gelugor. Select a marker to read its
-   linked notices. Filters update both the locations and the notice count.
+   linked notices. To compare with `MC-DEMO-002`, choose it in **Linked notices**.
+   The list retains its filters when you return from a detail page.
 2. **Feedback and tracking** — Submit a report, save the reference and look it up in
    **Track Feedback**. The optional JPEG, PNG or WebP attachment has a 2 MiB limit.
 3. **Staff review** — Sign in as staff in another browser. Find the reference under
-   **Feedback queue**, choose a status and save a response. Repeat the public lookup
-   to see the time-stamped response. The available statuses are `Submitted`,
+   **Feedback queue**, choose a status and save a response. Leave the public result
+   visible for up to 15 seconds or select **Refresh status** to see the reply.
+   The available statuses are `Submitted`,
    `In Progress` and `Responded`.
 4. **Publishing** — Open **Announcements** in the staff dashboard and choose
    **Publish an announcement**. Choose an existing site in the selected area or
@@ -70,9 +78,9 @@ Anyone with a feedback reference can retrieve the report, its attachment and its
 
 Use separate browser profiles for the roles. Tabs in one profile share cookies.
 
-1. Staff open **Events → Publish an event**. Enter a venue, capacity and times in Malaysia time. The three seeded briefings are fictional and can also be used while open.
-2. A participant opens **Events**, creates an account or signs in, then selects **Register**. Save the QR image or print the e-pass. Refresh **My e-passes** to check attendance.
-3. Staff select **Check in guests** on that event. Scan from a camera on HTTPS or localhost, upload the QR image or enter the code. Confirm the event before checking in. The image is decoded locally. A used pass cannot be checked in again.
+1. Staff open **Events → Publish an event**. Enter a venue, capacity and times in Malaysia time. For a local check-in demonstration, start the event five minutes before the demo and end it an hour later.
+2. A visitor chooses **Sign in to register** on a session. Signing in or creating a participant account returns them to the selected session. Only **Register** reserves a seat. Save the QR image or print the e-pass. Refresh **My e-passes** to check attendance.
+3. Staff select **Check in guests** on that event. Check-in opens at the start time and closes at the end time. Early attempts leave the pass valid. Scan from a camera on HTTPS or localhost, upload the QR image or enter the code. The image is decoded locally. A used pass cannot be checked in again.
 4. Under **Committee tasks**, assign a task, change progress and mark it complete. The reviewer can inspect tasks and statistics without modifying attendance or tasks.
 5. In **Reports**, select the event to export its registration, attendance and task figures. Both the CSV and the PDF omit personal pass codes and identities.
 
@@ -86,7 +94,9 @@ returns to the schematic. Locations outside the drawing remain available in the 
 and street view. Both views need the application server for location and notice data.
 
 The map uses `locationId` to match notices to sites. A site can have several notices,
-and sites at identical coordinates share a numbered marker with a plus sign.
+and markers that would overlap at the current zoom share a marker with a plus sign.
+Select the marker and choose the exact location in the details panel. The displayed
+coordinates are unchanged. The URL follows the selected notice so the link can be shared.
 The sample points provide no live traffic information or official route guidance.
 
 ## Local tests
@@ -95,13 +105,13 @@ Run from `partb/`. Each suite runs independently with isolated temporary data.
 
 | Command | Coverage |
 |---|---|
-| `npm test` | 17 core API checks and 31 additional checks for permissions, sessions, request validation, image handling, coordinates, restart persistence and production configuration |
+| `npm test` | 17 core API checks and 37 additional checks for permissions, sessions, request validation, image handling, coordinates, notice upgrades, tracking, restart persistence and production configuration |
 | `npm run test:events` | Event eligibility, capacity, QR decoding, check-in and replay rejection |
 | `npm run test:tasks` | Task permissions, assignment, progress and audit trail |
 | `npm run test:analytics` | Filtered totals, CSV safety, PDF and empty events |
 | `npm run test:session` | Legacy database upgrade, HTTPS proxy settings and idle expiry |
 | `npm run test:workflow` | Publish, sign up, reserve a ticket, read a screenshot of the QR pass, check in, complete tasks, export as reviewer and handle invalid photos |
-| `npm run test:uat` | 12 Playwright scenarios for sign-in, feedback, tracking across sessions, announcement filtering, a linked map marker and sign-out |
+| `npm run test:uat` | 12 original browser scenarios plus 8 regression scenarios covering live status updates, notice filters, map links and nearby markers, phone navigation, sign-up and role-specific redirects |
 
 Set `UAT_EVIDENCE_DIR` to an empty folder before `npm run test:workflow` to save the local screenshots and example exports. The API suite uses temporary databases. The browser suite uses an in-memory database,
 isolated browser contexts and local requests only. It exercises the schematic.
@@ -160,7 +170,7 @@ To reproduce the deployment from this repository, use the following service sett
 4. Enable the public HTTPS domain and use `/api/health` for health checks. The
    [live health endpoint](https://mutiarachat-production.up.railway.app/api/health)
    should return `ok: true` and `database: "ready"`.
-5. To verify persistence, book a sample event and check in once. After a service restart,
+5. To verify persistence with test data, book a sample event and check in once while it is in progress. After a service restart,
    sign in again and compare the original registration ID and attendance time. The e-pass
    should still show the check-in and should no longer display the QR code.
 
@@ -191,7 +201,7 @@ In this table, **staff** includes administrators.
 | GET, POST | `/api/events` | Public read, staff publish | List events and publish new community briefings |
 | POST | `/api/events/:id/register` | Participant | Reserve one place and issue a QR e-pass |
 | GET | `/api/events/:id/ticket` | Participant | Show the signed-in participant’s e-pass and current status |
-| POST | `/api/events/check-in` | Staff | Verify a token and record a single admission |
+| POST | `/api/events/check-in` | Staff | Verify a token and record a single admission during the event |
 | GET, POST | `/api/tasks` | Staff, reviewers read only | List by event or assign a committee or logistics task |
 | GET | `/api/tasks/assignees` | Staff | List eligible task owners |
 | PATCH | `/api/tasks/:id` | Staff | Update assignee, deadline or completion percentage |
@@ -222,8 +232,10 @@ In this table, **staff** includes administrators.
   ranges, photo signatures and decoded size.
 - [lib/db.js](lib/db.js) manages seven core tables and upgrades the two-role schema. [lib/events.js](lib/events.js) adds events and registrations. [lib/tasks.js](lib/tasks.js) adds tasks. The ten business tables use prepared statements, transactions and foreign keys where applicable.
 - [lib/analytics.js](lib/analytics.js) aggregates attendance and progress independently for both exports. Photos are stored as data URLs.
-- Public tracking requires a reference. Visitors check updates manually. The app
-  has no email delivery or live notification service. Staff can publish new
+- Public tracking requires a reference. A visible result checks for new history every
+  15 seconds and when the tab becomes active. The optional `since` parameter holds
+  the number of entries already shown, so unchanged reports do not resend the photo.
+  The app has no email delivery or push notification service. Staff can publish new
   announcements. Editing or removing published notices is outside the current API.
 
 ## Third-party components

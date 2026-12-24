@@ -55,6 +55,8 @@
 .mc-map-basemaps button { font-size: .75rem; }
 .mc-map-detail { max-height: 350px; bottom: 82px; scroll-margin-top: 155px; }
 .mc-map-detail:focus { outline: 2px solid var(--teal); }
+.mc-map-notice-picker[hidden] { display: none; }
+.mc-map-notice-picker button { min-height: 34px; }
 .mc-map-detail-close { min-width: 32px; min-height: 32px; color: #3f6162; }
 .mc-map-notice { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 12px; }
 .mc-map-notice h3 { font-size: 1rem; line-height: 1.4; margin: 0 0 8px; }

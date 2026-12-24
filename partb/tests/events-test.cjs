@@ -80,6 +80,20 @@ async function run() {
   check("Reviewers cannot check in guests", (await reviewer(gate, { token })).status === 403);
   check("Invalid code is rejected", (await staff(gate, { token: "invalid" })).status === 400);
   check("Another event cannot use this pass", (await staff(gate, { eventId: first + 1, token })).status === 409);
+  const early = await staff(gate, { eventId: first, token });
+  check("Future events cannot be checked into, even with a valid pass", early.status === 409 && /opens.*MYT/.test(early.data.error));
+  check("Omitting the event selection does not allow early admission", (await staff(gate, { token })).status === 409);
+  const pending = (await user(pass)).data;
+  check("Early attempt keeps the same QR pass active", !pending.checkedInAt && pending.qrDataUrl === qrDataUrl);
+  const fixture = new DatabaseSync(file);
+  try {
+    check("Early attempts leave attendance and its audit trail untouched",
+      !fixture.prepare("SELECT 1 FROM registrations WHERE checked_in_at IS NOT NULL").get() &&
+      !fixture.prepare("SELECT 1 FROM audit_log WHERE action = 'event.check-in'").get());
+    // Open just this fixture without changing the machine's clock.
+    fixture.prepare("UPDATE events SET starts_at = ?, ends_at = ? WHERE id = ?")
+      .run(new Date(Date.now() - 60000).toISOString(), new Date(Date.now() + 3600000).toISOString(), first);
+  } finally { fixture.close(); }
   const admitted = await staff(gate, { eventId: first, token: scanned.data });
   check("Staff admission records participant and time", admitted.status === 200 &&
     admitted.data.name === account.name && admitted.data.checkedInAt);

@@ -231,6 +231,11 @@
       const status = $("report-status");
       status.textContent = record.status;
       status.dataset.status = record.status;
+      const sampleStatus = document.querySelector(`[data-sample-reference="${record.id}"] .mc-status`);
+      if (sampleStatus) {
+        sampleStatus.textContent = record.status;
+        sampleStatus.dataset.status = record.status;
+      }
 
       const statuses = ["Submitted", "In Progress", "Responded"];
       const index = statuses.indexOf(record.status);
@@ -262,22 +267,64 @@
       }
     }
 
+    const refreshButton = $("refresh-tracking");
+    const checked = $("tracking-checked");
+    let watching = null;
     let latestSearch = 0;
-    async function search(focus = true) {
-      const requestId = ++latestSearch;
+    function markChecked() {
+      const time = new Date().toLocaleTimeString("en-MY", { timeZone: "Asia/Kuala_Lumpur" });
+      checked.textContent = `Checked at ${time} MYT · Auto-refresh every 15 seconds`;
+    }
+
+    async function refresh() {
+      const current = watching;
+      if (!current || current.pending || document.hidden) return;
+      current.pending = true;
+      refreshButton.disabled = true;
+      try {
+        const record = await get(`/api/feedback/${encodeURIComponent(current.id)}?since=${current.count}`);
+        if (current !== watching) return;
+        if (!record.unchanged) {
+          render(record);
+          current.count = record.history.length;
+          $("tracking-announcement").textContent = `Feedback updated. Current status: ${record.status}.`;
+        }
+        markChecked();
+      } catch {
+        if (current === watching) checked.textContent = "Showing the last known status. Could not refresh. Retrying shortly.";
+      } finally {
+        current.pending = false;
+        if (current === watching) refreshButton.disabled = false;
+      }
+    }
+    refreshButton.addEventListener("click", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    window.addEventListener("focus", refresh);
+    window.setInterval(refresh, 15000);
+
+    function clearResult() {
+      watching = null;
+      latestSearch++;
+      $("tracking-result").hidden = true;
+      $("tracking-empty").hidden = true;
+      $("tracking-error").hidden = true;
+      $("tracking-announcement").textContent = "";
       input.removeAttribute("aria-invalid");
+      if (location.search) {
+        const url = new URL(location.href);
+        url.searchParams.delete("reference");
+        history.replaceState(null, "", url);
+      }
+    }
+
+    async function search() {
+      clearResult();
+      const requestId = latestSearch;
       const reference = (input.value || "").trim().toUpperCase();
       input.value = reference;
-      ["tracking-result", "tracking-empty", "tracking-error"].forEach((id) => {
-        const el = $(id);
-        if (el) el.hidden = true;
-      });
       const errorBox = $("tracking-error");
       const announce = $("tracking-announcement");
-      announce.textContent = "";
       const url = new URL(location.href);
-      url.searchParams.delete("reference");
-      history.replaceState(null, "", url);
 
       if (!/^MC-FB-[A-Z0-9-]{3,32}$/.test(reference)) {
         if (errorBox) {
@@ -295,11 +342,15 @@
         const record = await get(`/api/feedback/${encodeURIComponent(reference)}`);
         if (requestId !== latestSearch) return;
         render(record);
+        watching = { id: record.id, count: record.history.length, pending: false };
+        refreshButton.disabled = false;
+        markChecked();
         $("tracking-result").hidden = false;
         url.searchParams.set("reference", record.id);
         history.replaceState(null, "", url);
         if (announce) announce.textContent = `Feedback found. Current status: ${record.status}.`;
-        if (focus) $("tracking-result").focus();
+        $("tracking-result").focus({ preventScroll: true });
+        $("tracking-result").scrollIntoView({ block: "start", behavior: "instant" });
       } catch (error) {
         if (requestId !== latestSearch) return;
         if (error.status === 404) {
@@ -316,12 +367,7 @@
       event.preventDefault();
       search();
     });
-    input.addEventListener("input", () => {
-      latestSearch++;
-      const box = $("tracking-error");
-      if (box) box.hidden = true;
-      input.removeAttribute("aria-invalid");
-    });
+    input.addEventListener("input", clearResult);
     document.querySelectorAll("[data-sample-reference]").forEach((button) => {
       button.addEventListener("click", () => {
         input.value = button.dataset.sampleReference;
@@ -332,7 +378,7 @@
     const requested = new URLSearchParams(location.search).get("reference");
     if (requested) {
       input.value = requested;
-      search(false);
+      search();
     }
   }
 

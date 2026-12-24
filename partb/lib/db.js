@@ -114,6 +114,37 @@ const ANNOUNCEMENTS = [
     "This is sample content and should not be treated as a real construction advisory."],
 ];
 
+// Malaysia observes UTC+8 all year. End dates include the full local calendar day.
+function malaysiaDay(now = new Date(), offset = 0) {
+  return new Date(now.getTime() + (8 + 24 * offset) * 3600000).toISOString().slice(0, 10);
+}
+
+// Date each sample once on upgrade. Never extend it on restart or overwrite staff content.
+function addCurrentNotices(db) {
+  const now = new Date();
+  const insert = db.prepare(`INSERT INTO announcements
+    (id, title, type, area, location_id, start_date, end_date, impact, access, published, created_by, created_at)
+    SELECT ?, ?, ?, area, id, ?, ?, ?, ?, 1, NULL, ? FROM locations WHERE id = ? AND area = ?
+    ON CONFLICT(id) DO NOTHING`);
+  const notices = [
+    ["MC-DEMO-005", "Morning deliveries near the heritage district", "Road access", "CS-GT-01", "george-town", -2, 42,
+      "Morning deliveries share a narrower lane with construction vehicles in this example.",
+      "The sample plan keeps the marked loading bay open and leaves the shop entrances clear."],
+    ["MC-DEMO-006", "Step-free path to the bus stop", "Pedestrian access", "CS-GE-01", "gelugor", -1, 49,
+      "In this example, barriers narrow the usual pedestrian route beside the bus stop.",
+      "The sample plan shows a temporary walkway with ramps and a signed crossing beside the shelter."],
+    ["MC-DEMO-007", "Daytime works near the industrial estate", "Construction schedule", "CS-BL-01", "bayan-lepas", 0, 56,
+      "In this example, daytime resurfacing may cause intermittent noise and short waits at the estate entrance.",
+      "The sample plan keeps one entrance open for deliveries and a separate path for people on foot."],
+    ["MC-DEMO-008", "Shopfront access during the next phase", "General update", "CS-GT-01", "george-town", 7, 63,
+      "The next phase of this sample project moves the work fence closer to the shopfronts.",
+      "The example layout retains a covered path to the shops and a separate delivery point."]
+  ];
+  for (const [id, title, type, site, area, start, end, impact, access] of notices) {
+    insert.run(id, title, type, malaysiaDay(now, start), malaysiaDay(now, end), impact, access, now.toISOString(), site, area);
+  }
+}
+
 const SAMPLES = [
   ["MC-FB-DEMO-001", "Evening construction noise", "Noise", "bayan-lepas",
     "Sample residential street near the work area",
@@ -236,6 +267,7 @@ function seed(db) {
       history.forEach((h) => insertHistory.run(id, ...h));
     });
   }
+  addCurrentNotices(db);
 }
 
 /* ---------- query helpers ---------- */
@@ -248,12 +280,14 @@ const noticeQuery = `SELECT a.*, l.name AS site_name FROM announcements a
   LEFT JOIN locations l ON l.id = a.location_id WHERE a.published = 1`;
 
 function listAnnouncements(db, { q = "", area = "", type = "" } = {}) {
+  const today = malaysiaDay();
   const rows = db.prepare(noticeQuery + `
     AND (? = '' OR a.area = ?) AND (? = '' OR a.type = ?)
-    ORDER BY a.created_at DESC, a.start_date DESC, a.id DESC`).all(area, area, type, type);
+    ORDER BY (a.end_date < ?), (a.start_date > ?), a.created_at DESC, a.start_date DESC, a.id DESC`)
+    .all(area, area, type, type, today, today);
   const keyword = q.trim().toLowerCase();
   return rows.filter(r => !keyword || [r.id, r.title, r.impact, r.access, r.type, r.site_name, areaName(r.area)]
-    .join(" ").toLowerCase().includes(keyword)).map(noticeView);
+    .join(" ").toLowerCase().includes(keyword)).map(row => noticeView(row, today));
 }
 
 function getAnnouncement(db, id) {
@@ -261,7 +295,7 @@ function getAnnouncement(db, id) {
   return row ? noticeView(row) : null;
 }
 
-function noticeView(r) {
+function noticeView(r, today = malaysiaDay()) {
   return {
     id: r.id,
     title: r.title,
@@ -272,6 +306,7 @@ function noticeView(r) {
     location: r.site_name || "",
     startDate: r.start_date,
     endDate: r.end_date,
+    phase: r.end_date < today ? "Ended" : r.start_date > today ? "Upcoming" : "Current",
     impact: r.impact,
     access: r.access,
     summary: r.impact,
