@@ -51,6 +51,7 @@
   function injectSessionBar() {
     const heading = document.querySelector(".page-heading");
     if (!heading || !state.user) return;
+    $("ad-workspace-label").textContent = state.user.role === "admin" ? "ADMINISTRATOR WORKSPACE" : "STAFF WORKSPACE";
     const bar = document.createElement("div");
     bar.className = "ad-session-bar";
     bar.innerHTML = `<span>Signed in as <strong>${escapeHTML(state.user.name)}</strong> · ${escapeHTML(state.user.role)}</span>

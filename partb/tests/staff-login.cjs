@@ -58,6 +58,8 @@ async function checkRole(page, role) {
   await page.waitForURL(url => url.pathname === "/admin.html");
   await page.locator("#ad-list .ad-row").first().waitFor();
   assert.match(await page.innerText(".ad-session-bar"), new RegExp("· " + role));
+  assert.equal(await page.innerText(".page-heading .eyebrow"),
+    role === "admin" ? "ADMINISTRATOR WORKSPACE" : "STAFF WORKSPACE");
   assert.equal(await page.isVisible("#ad-tab-users"), role === "admin");
   const response = await page.request.get("/api/users");
   assert.equal(response.status(), role === "admin" ? 200 : 403);
