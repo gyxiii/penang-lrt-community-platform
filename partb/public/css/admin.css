@@ -1,6 +1,7 @@
 /* Member 4 administrator dashboard. Extends the shared visual system without changing other modules. */
 .ad-main { max-width: 1260px; }
 .ad-login { max-width: 560px; margin: 32px auto; overflow-wrap: anywhere; }
+.ad-login .mc-local-note { display: block; }
 .ad-login h1 { font-size: 1.4rem; line-height: 1.3; margin: 0; letter-spacing: -.025em; }
 .ad-login .field { margin-bottom: 18px; }
 .ad-login input { font-size: .9rem; font-weight: 400; }

@@ -1,17 +1,30 @@
 /* Shared API helper: JSON fetch, CSRF header, small formatting utilities. */
 window.MC = (() => {
   function csrfToken() {
-    const match = document.cookie.match(/(?:^|;\s*)mc_csrf=([^;]+)/);
-    return match ? decodeURIComponent(match[1]) : "";
+    try {
+      const match = document.cookie.match(/(?:^|;\s*)mc_csrf=([^;]+)/);
+      return match ? decodeURIComponent(match[1]) : "";
+    } catch {
+      return "";
+    }
+  }
+
+  // Only the two staff pages subscribe. Messages carry no user data or tokens.
+  function sessionChannel() {
+    try { return new BroadcastChannel("mutiarachat-session"); }
+    catch { return null; }
   }
 
   async function request(method, path, body) {
     const headers = { Accept: "application/json" };
     if (body) headers["Content-Type"] = "application/json";
     // A form may have stayed open beyond the eight-hour cookie lifetime.
-    if (method !== "GET" && !csrfToken()) await request("GET", "/api/auth/me");
-    const token = csrfToken();
-    if (method !== "GET" && token) headers["X-CSRF-Token"] = token;
+    if (method !== "GET") {
+      if (!csrfToken()) await request("GET", "/api/auth/me");
+      const token = csrfToken();
+      if (!token) throw new Error("Allow cookies for this site, then try again.");
+      headers["X-CSRF-Token"] = token;
+    }
 
     const response = await fetch(path, {
       method,
@@ -74,6 +87,7 @@ window.MC = (() => {
     post: (path, body) => request("POST", path, body),
     patch: (path, body) => request("PATCH", path, body),
     csrfToken,
+    sessionChannel,
     escapeHTML,
     dateLabel,
     dateTimeLabel,

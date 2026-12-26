@@ -7,10 +7,10 @@
   <title>Sign in | MutiaraChat</title>
   <link rel="stylesheet" href="css/style.css?v=4e48448722">
   <link rel="stylesheet" href="css/feedback.css?v=114b83ce56">
-  <link rel="stylesheet" href="css/admin.css">
-  <script src="js/api.js" defer></script>
+  <link rel="stylesheet" href="css/admin.css?v=9a4e8f6989">
+  <script src="js/api.js?v=11ac6e3f3b" defer></script>
   <script src="js/app.js?v=08f3bbf807" defer></script>
-  <script src="js/login.js?v=3cec4a6245" defer></script>
+  <script src="js/login.js?v=b6cb178679" defer></script>
 </head>
 <body>
   <a class="mc-skip-link" href="#main-content">Skip to content</a>
@@ -42,7 +42,7 @@
       <p class="mc-local-note" id="login-context">This dashboard is for project staff and administrators. You can <a class="text-link" href="feedback.html">submit feedback</a> or <a class="text-link" href="tracking.html">track a report</a> without signing in.</p>
       <noscript><p class="mc-message mc-message-error">Enable JavaScript to sign in.</p></noscript>
       <form id="login-form" method="post">
-        <p class="mc-message mc-message-error" id="login-error" role="alert" hidden></p>
+        <p class="mc-message mc-message-error" id="login-error" role="alert" tabindex="-1" hidden></p>
         <label class="field"><span>Email address</span>
           <input id="login-email" name="email" type="email" autocomplete="username" required placeholder="name@example.org" maxlength="160">
         </label>

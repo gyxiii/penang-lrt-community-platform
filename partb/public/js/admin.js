@@ -1,8 +1,11 @@
 /* Administrator workspace (Part B: authenticated, database-backed). */
 (() => {
   "use strict";
-  const { get, patch, post, escapeHTML, dateTimeLabel } = window.MC;
+  const { get, patch, post, escapeHTML, dateTimeLabel, sessionChannel } = window.MC;
   const $ = (id) => document.getElementById(id);
+  const channel = sessionChannel();
+  // Recheck the dashboard on the server when another tab changes identity.
+  if (channel) channel.onmessage = () => location.reload();
 
   const state = {
     user: null,
@@ -14,14 +17,28 @@
     saving: false,
   };
 
-  function showError(error, box = $("ad-error")) {
+  function signInAgain() {
+    const ref = state.selected || new URLSearchParams(location.search).get("reference");
+    const suffix = /^MC-FB-[A-Z0-9-]{3,32}$/i.test(ref) ? "&reference=" + ref.toUpperCase() : "";
+    location.replace("/login.html?next=/admin.html&reason=ended" + suffix);
+  }
+
+  async function showError(error, box = $("ad-error")) {
     if (error.status === 401 || error.status === 403) {
-      location.replace("/login.html?next=/admin.html");
-      return;
+      // A refused write may be a CSRF or permission error, not an expired login.
+      try {
+        const { user } = await get("/api/auth/me");
+        if (!user) return signInAgain();
+        if (user.id !== state.user?.id || user.role !== state.user?.role) return location.reload();
+        box.textContent = "The request was refused. You are still signed in. Check your permissions and try again.";
+      } catch {
+        box.textContent = "We could not check your session. Check your connection and reload the dashboard.";
+      }
+    } else {
+      const labels = { title: "Title", name: "Location name", impact: "Community impact", access: "Access information" };
+      box.textContent = error.fields ? Object.entries(error.fields).map(([key, message]) =>
+        labels[key] ? `${labels[key]}: ${message}` : message).join(" ") : error.message;
     }
-    const labels = { title: "Title", name: "Location name", impact: "Community impact", access: "Access information" };
-    box.textContent = error.fields ? Object.entries(error.fields).map(([key, message]) =>
-      labels[key] ? `${labels[key]}: ${message}` : message).join(" ") : error.message;
     box.hidden = false;
   }
 
@@ -42,11 +59,18 @@
     $("ad-logout").addEventListener("click", async () => {
       $("ad-logout").disabled = true;
       try {
-        await post("/api/auth/logout", {});
+        // Refresh an expired or stale CSRF cookie before the one logout request.
+        const { user } = await get("/api/auth/me");
+        if (user && user.id !== state.user.id) return location.reload();
+        if (user) {
+          const result = await post("/api/auth/logout", {});
+          if (!result?.ok) throw new Error("Sign-out was not confirmed. Please try again.");
+        }
+        channel?.postMessage("signed-out");
         location.replace("/login.html");
-      } catch (error) {
+      } catch {
         $("ad-logout").disabled = false;
-        showError(error);
+        showError(new Error("Sign-out was not confirmed. Check your connection and try again."));
       }
     });
   }
@@ -399,7 +423,7 @@
     try {
       const { user } = await get("/api/auth/me");
       if (!user || !["staff", "admin"].includes(user.role)) {
-        location.replace("/login.html?next=/admin.html");
+        signInAgain();
         return;
       }
       state.user = user;

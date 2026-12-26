@@ -370,16 +370,23 @@ const MIME = {
   ".map": "application/json; charset=utf-8",
 };
 
-function serveStatic(req, res, pathname, session) {
-  const decoded = decodeURIComponent(pathname);
+function serveStatic(req, res, url, session) {
+  const decoded = decodeURIComponent(url.pathname);
   if (decoded.includes("\\") || decoded.includes("\0")) return fail(res, 400, "Invalid address.");
   let rel = path.posix.normalize(decoded);
   if (rel.endsWith("/")) rel += "index.html";
   const file = path.join(PUBLIC_DIR, path.normalize(rel));
   if (!file.startsWith(PUBLIC_DIR)) return fail(res, 403, "Forbidden");
 
-  if (rel.toLowerCase().startsWith("/admin") && !requireRole(session, ROLES)) {
-    res.writeHead(302, { Location: "/login.html?next=/admin.html", "Cache-Control": "no-store" });
+  const signedIn = requireRole(session, ROLES);
+  if ((!signedIn && rel.toLowerCase().startsWith("/admin")) || (signedIn && rel === "/login.html")) {
+    // Only carry a report identifier. Never redirect to a user-supplied URL.
+    const reference = url.searchParams.get("reference");
+    let target = signedIn ? "/admin.html" : "/login.html?next=/admin.html";
+    if (/^MC-FB-[A-Z0-9-]{3,32}$/i.test(reference)) {
+      target += (signedIn ? "?" : "&") + "reference=" + reference.toUpperCase();
+    }
+    res.writeHead(302, { Location: target, "Cache-Control": "no-store" });
     return res.end();
   }
 
@@ -508,7 +515,7 @@ const server = http.createServer(async (req, res) => {
 
     if (method !== "GET" && method !== "HEAD") return fail(res, 405, "Method not allowed.");
     recordActivity(session, pathname);
-    return serveStatic(req, res, pathname, session);
+    return serveStatic(req, res, url, session);
   } catch (error) {
     if (error instanceof URIError || error.code === "ERR_INVALID_URL") return fail(res, 400, "Invalid address.");
     if (error instanceof ValidationError) return fail(res, 422, "Please correct the highlighted fields.", error.fields);
