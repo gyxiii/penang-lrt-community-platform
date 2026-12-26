@@ -1,6 +1,6 @@
 "use strict";
 /* MutiaraChat — Part B full-stack server.
- * Shared session middleware and API router for community and event workflows. */
+ * Session middleware and API router for construction notices and feedback. */
 const http = require("node:http");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -23,13 +23,8 @@ const IDLE_MS = Number(process.env.IDLE_MINUTES || 30) * 60 * 1000;
 if (![SESSION_MS, IDLE_MS].every(value => Number.isFinite(value) && value > 0)) {
   throw new Error("SESSION_HOURS and IDLE_MINUTES must be positive.");
 }
-const ROLES = ["admin", "staff", "participant", "reviewer"];
-const { initEvents, handleEvents } = require("./lib/events");
-const { initTasks, handleTasks } = require("./lib/tasks");
-const { handleAnalytics } = require("./lib/analytics");
+const ROLES = ["admin", "staff"];
 const db = openDb(DB_FILE);
-initEvents(db);
-initTasks(db);
 
 /* ---------- small helpers ---------- */
 
@@ -118,7 +113,8 @@ function currentSession(req) {
   if (!sid) return null;
   const row = db.prepare(`SELECT s.id, s.csrf, s.expires_at, s.last_seen, s.created_at, u.id AS user_id, u.email, u.name, u.role
     FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id = ?`).get(sid);
-  if (!row) return null;
+  // Ignore sessions for inactive roles in older databases without changing their records.
+  if (!row || !ROLES.includes(row.role)) return null;
   const now = Date.now();
   if (Date.parse(row.expires_at) <= now || Date.parse(row.last_seen || row.created_at) + IDLE_MS <= now) {
     db.prepare("DELETE FROM sessions WHERE id = ?").run(sid);
@@ -204,7 +200,7 @@ async function handleLogin(req, res, session) {
   const key = `login:${ip}:${email}`;
   if (!rateLimit(key, 8, 15 * 60 * 1000)) return fail(res, 429, "Too many sign-in attempts. Try again later.");
   const user = db.prepare("SELECT * FROM users WHERE email = ?").get(email);
-  const ok = user ? verifyPassword(password, user.password_hash) : false;
+  const ok = user && ROLES.includes(user.role) && verifyPassword(password, user.password_hash);
   if (!ok) {
     db.prepare("INSERT INTO audit_log (actor, action, target, at) VALUES (?, ?, ?, ?)")
       .run(email, "login.failed", "-", nowIso());
@@ -213,26 +209,6 @@ async function handleLogin(req, res, session) {
 
   attempts.delete(key);
   return beginSession(res, session, user, 200);
-}
-
-async function handleRegister(req, res, session) {
-  if (session) return fail(res, 409, "Sign out before creating another account.");
-  const body = await readJson(req, 8192);
-  if (!rateLimit("register:" + req.socket.remoteAddress, 15, 60 * 60 * 1000)) return fail(res, 429, "Please try again later.");
-  const name = typeof body.name === "string" ? body.name.trim() : "";
-  const email = validateEmail(body.email);
-  const password = validatePassword(body.password);
-  if (!email || !password || name.length < 2 || name.length > 80) return fail(res, 422, "Enter a valid name, email and password of 8–200 characters.");
-  if (body.role && body.role !== "participant") return fail(res, 403, "Only participant self-registration is available.");
-  if (db.prepare("SELECT 1 FROM users WHERE email = ?").get(email)) return fail(res, 409, "Email already registered. Sign in instead.");
-  const id = transaction(db, () => {
-    const created = db.prepare("INSERT INTO users (email, name, password_hash, role, created_at) VALUES (?, ?, ?, 'participant', ?)")
-      .run(email, name, hashPassword(password), nowIso());
-    db.prepare("INSERT INTO audit_log (actor, action, target, at) VALUES (?, 'participant.register', ?, ?)")
-      .run(email, String(created.lastInsertRowid), nowIso());
-    return created.lastInsertRowid;
-  });
-  return beginSession(res, null, { id, name, email, role: "participant" }, 201);
 }
 
 function beginSession(res, session, user, status) {
@@ -365,7 +341,7 @@ async function handleChangeRole(req, res, session, id) {
   if (!ROLES.includes(role)) return fail(res, 400, "Choose a valid role.");
   if (id === session.user_id) return fail(res, 409, "You cannot change your own role.");
   const user = db.prepare("SELECT id, email, name, role FROM users WHERE id = ?").get(id);
-  if (!user) return fail(res, 404, "Account not found.");
+  if (!user || !ROLES.includes(user.role)) return fail(res, 404, "Account not found.");
   if (role !== user.role) {
     transaction(db, () => {
       db.prepare("UPDATE users SET role = ? WHERE id = ?").run(role, id);
@@ -402,20 +378,9 @@ function serveStatic(req, res, pathname, session) {
   const file = path.join(PUBLIC_DIR, path.normalize(rel));
   if (!file.startsWith(PUBLIC_DIR)) return fail(res, 403, "Forbidden");
 
-  const protectedPage = rel.toLowerCase();
-  const allowed = protectedPage.startsWith("/admin") ? ["admin", "staff"]
-    : protectedPage.startsWith("/operations") ? ["admin", "staff", "reviewer"] : null;
-  if (allowed && !requireRole(session, allowed)) {
-    const destination = protectedPage.startsWith("/admin") ? "/admin.html" : "/operations.html";
-    const target = !session ? "/login.html?next=" + destination :
-      session.role === "reviewer" ? "/operations.html?access=admin" :
-        "/events.html?access=" + (destination === "/admin.html" ? "admin" : "operations");
-    res.writeHead(302, { Location: target, "Cache-Control": "no-store" });
+  if (rel.toLowerCase().startsWith("/admin") && !requireRole(session, ROLES)) {
+    res.writeHead(302, { Location: "/login.html?next=/admin.html", "Cache-Control": "no-store" });
     return res.end();
-  }
-  if (rel === "/vendor/jsQR.js") {
-    res.writeHead(200, { "Content-Type": MIME[".js"], "Cache-Control": "public, max-age=3600" });
-    return fs.createReadStream(require.resolve("jsqr")).on("error", () => res.destroy()).pipe(res);
   }
 
   fs.readFile(file, (err, data) => {
@@ -457,9 +422,6 @@ const server = http.createServer(async (req, res) => {
       return fail(res, 403, "HTTPS is required.");
     }
     const session = currentSession(req);
-    if (pathname === "/operations.html" && requireRole(session, ["admin", "staff"])) {
-      res.setHeader("Permissions-Policy", "geolocation=(), camera=(self), microphone=()");
-    }
     const token = ["GET", "HEAD"].includes(method) ? ensureCsrf(req, res, session) : null;
 
     if (pathname.startsWith("/api/")) {
@@ -470,11 +432,6 @@ const server = http.createServer(async (req, res) => {
       // A tracking tab left open must not keep a signed-in session alive.
       const trackingPoll = method === "GET" && pathname.startsWith("/api/feedback/") && url.searchParams.has("since");
       if (!trackingPoll) recordActivity(session, pathname);
-      const ctx = { req, res, db, session, method, pathname, url, json, fail, readJson, requireRole };
-      if (/^\/api\/events(?:\/|$)/.test(pathname)) return await handleEvents(ctx);
-      if (/^\/api\/tasks(?:\/|$)/.test(pathname)) return await handleTasks(ctx);
-      if (/^\/api\/analytics(?:\/|$)/.test(pathname)) return await handleAnalytics(ctx);
-      if (method === "POST" && pathname === "/api/auth/register") return await handleRegister(req, res, session);
       if (method === "POST" && pathname === "/api/auth/login") return await handleLogin(req, res, session);
       if (method === "POST" && pathname === "/api/auth/logout") return handleLogout(req, res, session);
       if (method === "GET" && pathname === "/api/auth/me") {
@@ -538,7 +495,7 @@ const server = http.createServer(async (req, res) => {
       if (pathname === "/api/users") {
         if (!requireRole(session, ["admin"])) return fail(res, 403, "Administrator sign-in required.");
         if (method === "GET") {
-          return json(res, 200, db.prepare("SELECT id, email, name, role, created_at FROM users ORDER BY id").all());
+          return json(res, 200, db.prepare("SELECT id, email, name, role, created_at FROM users WHERE role IN (?, ?) ORDER BY id").all(...ROLES));
         }
         if (method === "POST") return await handleCreateUser(req, res, session);
       }

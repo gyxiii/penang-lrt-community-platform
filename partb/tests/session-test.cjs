@@ -34,7 +34,7 @@ async function run() {
   const read = route => fetch(base + route, { headers, redirect: "manual" });
   check("Upgrade preserves account IDs, sessions and references", !db.prepare("PRAGMA foreign_key_check").get() &&
     db.prepare("SELECT user_id FROM sessions WHERE id = 'existing'").get().user_id === 77);
-  check("Public routes reject insecure proxy requests", (await fetch(base + "/events.html")).status === 403);
+  check("Public routes reject insecure proxy requests", (await fetch(base + "/announcements.html")).status === 403);
   const first = await read("/api/auth/me");
   check("HTTPS proxy response includes HSTS", first.headers.has("Strict-Transport-Security"));
   const { csrfToken } = await first.json();
@@ -58,7 +58,7 @@ async function run() {
   check("Active use refreshes the inactivity timer", queue.status === 200 && row().last_seen > previous);
   update.run(new Date(Date.now() - 31 * 60000).toISOString(), id);
   check("Idle sessions expire, lose access and are deleted", (await read("/api/feedback")).status === 403 &&
-    !row() && (await read("/operations.html")).status === 302);
+    !row() && (await read("/admin.html")).status === 302);
 }
 run().catch(error => { console.error(error); process.exitCode = 1; }).finally(async () => {
   db.close();

@@ -5,19 +5,19 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="description" content="MutiaraChat staff workspace for reviewing community feedback and publishing construction announcements.">
   <title>Administrative Dashboard | MutiaraChat</title>
-  <link rel="stylesheet" href="css/style.css?v=aaa39af136">
+  <link rel="stylesheet" href="css/style.css?v=4e48448722">
   <link rel="stylesheet" href="css/feedback.css?v=114b83ce56">
   <link rel="stylesheet" href="css/admin.css">
   <script src="js/api.js" defer></script>
   <script src="js/app.js?v=08f3bbf807" defer></script>
-  <script src="js/admin.js?v=49ef898d6c" defer></script>
+  <script src="js/admin.js?v=b035cbf675" defer></script>
 </head>
 <body>
   <a class="mc-skip-link" href="#main-content">Skip to content</a>
   <header class="site-header">
     <a class="brand" href="index.html" aria-label="MutiaraChat home"><span class="brand-mark">MC</span><span><strong>MutiaraChat</strong><small>LRT Construction Information &amp; Community Feedback Portal</small></span></a>
     <button class="menu-toggle" aria-label="Toggle navigation" aria-expanded="false" aria-controls="main-nav">☰</button>
-    <nav class="nav-links" id="main-nav" aria-label="Main navigation"><a href="index.html">Home</a><a href="announcements.html">Announcements</a><a href="map.html">Impact Map</a><a href="events.html">Events</a><a href="feedback.html">Submit Feedback</a><a href="tracking.html">Track Feedback</a><a class="active" aria-current="page" href="admin.html">Admin</a></nav>
+    <nav class="nav-links" id="main-nav" aria-label="Main navigation"><a href="index.html">Home</a><a href="announcements.html">Announcements</a><a href="map.html">Impact Map</a><a href="feedback.html">Submit Feedback</a><a href="tracking.html">Track Feedback</a><a class="active" aria-current="page" href="admin.html">Admin</a></nav>
   </header>
   <main class="page-main mc-feedback-main ad-main" id="main-content">
     <div class="breadcrumb"><a href="index.html">Home</a><span aria-hidden="true">/</span><span>Administrative dashboard</span></div>
@@ -25,10 +25,6 @@
       <p class="eyebrow">ADMINISTRATOR WORKSPACE</p>
       <h1>Keep the conversation moving.</h1>
       <p>Review community feedback, respond to reports and publish construction notices for the public map.</p>
-      <div class="ad-update-actions">
-        <a class="button button-primary" href="operations.html">Event operations →</a>
-        <a class="text-link" href="events.html#publish">Publish an event</a>
-      </div>
     </section>
     <div class="demo-banner ad-banner"><span aria-hidden="true">ⓘ</span><div><strong>Part B full-stack demonstration</strong><p>Staff sign-in is required and every change is written to the project database. This is a coursework demonstration, so all reports and responses are fictional.</p></div></div>
 
@@ -151,8 +147,8 @@
               <span class="mc-field-hint">Use 8 to 200 characters.</span>
             </label>
             <label class="field">Role
-              <select id="ad-user-role" name="role"><option value="staff">Staff</option><option value="admin">Administrator</option><option value="participant">Participant</option><option value="reviewer">Reviewer</option></select>
-              <span class="mc-field-hint">Participants register for events. Reviewers can view tasks and reports. Staff run events. Administrators also manage access.</span>
+              <select id="ad-user-role" name="role"><option value="staff">Staff</option><option value="admin">Administrator</option></select>
+              <span class="mc-field-hint">Staff review feedback and publish notices. Administrators can also manage staff accounts.</span>
             </label>
             <p class="mc-field-error mc-field-wide" id="ad-user-error" role="alert" hidden></p>
             <div class="mc-form-actions mc-field-wide"><button class="button button-primary" id="ad-create-user" type="submit">Create account</button></div>

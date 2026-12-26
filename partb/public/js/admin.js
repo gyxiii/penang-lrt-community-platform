@@ -399,8 +399,7 @@
     try {
       const { user } = await get("/api/auth/me");
       if (!user || !["staff", "admin"].includes(user.role)) {
-        location.replace(!user ? "/login.html?next=/admin.html" :
-          user.role === "reviewer" ? "/operations.html?access=admin" : "/events.html?access=admin");
+        location.replace("/login.html?next=/admin.html");
         return;
       }
       state.user = user;

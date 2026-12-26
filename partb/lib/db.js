@@ -11,7 +11,7 @@ const USERS_SCHEMA = `CREATE TABLE IF NOT EXISTS users (
   email         TEXT NOT NULL UNIQUE,
   name          TEXT NOT NULL,
   password_hash TEXT NOT NULL,
-  role          TEXT NOT NULL CHECK (role IN ('staff', 'admin', 'participant', 'reviewer')),
+  role          TEXT NOT NULL CHECK (role IN ('staff', 'admin')),
   created_at    TEXT NOT NULL
 );`;
 
@@ -170,33 +170,59 @@ function nowIso() {
   return new Date().toISOString();
 }
 
-function openDb(file) {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const db = new DatabaseSync(file);
-  db.exec(SCHEMA);
-  upgradeAccounts(db);
-  transaction(db, () => seed(db));
-  return db;
-}
-
-// Upgrade the original two-role database without losing users, reports or foreign keys.
-function upgradeAccounts(db) {
-  const definition = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='users'").get().sql;
-  if (!definition.includes("'participant'")) {
-    db.exec("PRAGMA foreign_keys = OFF");
-    try {
-      transaction(db, () => {
-        db.exec(USERS_SCHEMA.replace("IF NOT EXISTS users", "users_next"));
-        db.exec(`INSERT INTO users_next (id, email, name, password_hash, role, created_at)
-          SELECT id, email, name, password_hash, role, created_at FROM users;
-          DROP TABLE users;
-          ALTER TABLE users_next RENAME TO users;`);
-        if (db.prepare("PRAGMA foreign_key_check").get()) throw new Error("Account migration failed.");
-      });
-    } finally {
-      db.exec("PRAGMA foreign_keys = ON");
+function checkProductionAccounts(db) {
+  // Keep the production guard for all historic demo accounts, including retired roles.
+  const { verifyPassword } = require("./security");
+  for (const row of db.prepare("SELECT password_hash FROM users WHERE email IN (?, ?, ?, ?)").all("admin@mutiara.local", "staff@mutiara.local", "participant@mutiara.local", "reviewer@mutiara.local")) {
+    if (["Admin123!", "Staff123!", "Participant123!", "Reviewer123!"].some(password => verifyPassword(password, row.password_hash))) {
+      throw new Error("Production cannot use the local demonstration database. Configure a separate DB_FILE.");
     }
   }
+}
+
+// A deployment must not re-seed, migrate or rebuild an existing production database.
+// Restrict this connection to reads until the checks have passed, before serving requests.
+function verifyExistingDatabase(db) {
+  db.exec("PRAGMA foreign_keys = ON; PRAGMA query_only = ON");
+  if (db.prepare("PRAGMA quick_check").get().quick_check !== "ok" ||
+      db.prepare("PRAGMA foreign_key_check").get()) {
+    throw new Error("Existing database failed integrity checks. No changes were made.");
+  }
+  db.prepare("SELECT last_seen FROM sessions LIMIT 0").get();
+  const counts = db.prepare(`SELECT
+    (SELECT count(*) FROM users) AS users,
+    (SELECT count(*) FROM announcements) AS announcements,
+    (SELECT count(*) FROM locations) AS locations,
+    (SELECT count(*) FROM feedback) AS feedback,
+    (SELECT count(*) FROM feedback_history) AS history,
+    (SELECT count(*) FROM audit_log) AS audit`).get();
+  if (!counts.users) throw new Error("Existing production database has no accounts. Refusing to seed it.");
+  checkProductionAccounts(db);
+  db.exec("PRAGMA query_only = OFF");
+  console.info("Existing database verified, no startup writes:", JSON.stringify(counts));
+}
+
+function openDb(file) {
+  const existing = production && file !== ":memory:" && fs.existsSync(file);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const db = new DatabaseSync(file);
+  try {
+    if (existing) {
+      verifyExistingDatabase(db);
+    } else {
+      db.exec(SCHEMA);
+      ensureSessionClock(db);
+      transaction(db, () => seed(db));
+    }
+    return db;
+  } catch (error) {
+    db.close();
+    throw error;
+  }
+}
+
+// Support older session clocks without rebuilding users or any domain table.
+function ensureSessionClock(db) {
   if (!db.prepare("PRAGMA table_info(sessions)").all().some(col => col.name === "last_seen")) {
     db.exec("ALTER TABLE sessions ADD COLUMN last_seen TEXT");
     db.exec("UPDATE sessions SET last_seen = created_at WHERE last_seen IS NULL");
@@ -232,23 +258,7 @@ function seed(db) {
     insert.run("admin@mutiara.local", "Portal Administrator", hashPassword(admin), "admin", nowIso());
     insert.run("staff@mutiara.local", "Project Communication Officer", hashPassword(staff), "staff", nowIso());
   }
-  if (demoAccounts) {
-    const demo = db.prepare("INSERT OR IGNORE INTO users (email, name, password_hash, role, created_at) VALUES (?, ?, ?, ?, ?)");
-    for (const [role, name] of [["participant", "Community Participant"], ["reviewer", "Event Reviewer"]]) {
-      const email = role + "@mutiara.local";
-      if (!db.prepare("SELECT 1 FROM users WHERE email = ?").get(email)) {
-        demo.run(email, name, hashPassword(role[0].toUpperCase() + role.slice(1) + "123!"), role, nowIso());
-      }
-    }
-  }
-  if (production && counts.users) {
-    const { verifyPassword } = require("./security");
-    for (const row of db.prepare("SELECT password_hash FROM users WHERE email IN (?, ?, ?, ?)").all("admin@mutiara.local", "staff@mutiara.local", "participant@mutiara.local", "reviewer@mutiara.local")) {
-      if (["Admin123!", "Staff123!", "Participant123!", "Reviewer123!"].some(password => verifyPassword(password, row.password_hash))) {
-        throw new Error("Production cannot use the local demonstration database. Configure a separate DB_FILE.");
-      }
-    }
-  }
+  if (production && counts.users) checkProductionAccounts(db);
   if (!counts.notices) {
     const insertLoc = db.prepare("INSERT INTO locations (id, name, area, lat, lng, note) VALUES (?, ?, ?, ?, ?, ?)");
     LOCATIONS.forEach((row) => insertLoc.run(...row));

@@ -1,9 +1,5 @@
 "use strict";
-// Local browser checks for the 12 scenarios in report §6.6 and follow-up regressions.
-// Run with Node 24:
-// npm install --no-save --package-lock=false playwright
-// npx playwright install chromium   (skip if using the default Edge on Windows)
-// node tests/uat.cjs               (set UAT_CHANNEL=chromium to choose Chromium)
+// Local browser checks with Playwright and a preinstalled browser. All requests stay on loopback.
 const assert = require("node:assert/strict");
 const { once } = require("node:events");
 const { chromium } = require("playwright");
@@ -308,7 +304,7 @@ async function regressionChecks(staff, guest, visitor, tracking, sample, note) {
       await visitor.goto("/");
       await visitor.click(".menu-toggle");
       const links = visitor.locator(".nav-links a");
-      assert.equal(await links.count(), 7);
+      assert.equal(await links.count(), 6);
       for (const link of await links.all()) {
         await link.scrollIntoViewIfNeeded();
         assert.ok(await link.evaluate(el => {
@@ -322,71 +318,50 @@ async function regressionChecks(staff, guest, visitor, tracking, sample, note) {
     }
   });
 
-  await check("R6", "Sign-up returns to the chosen event and only Register reserves the seat", async () => {
-    await guest.goto("/events.html");
-    await guest.locator(".ev-card").first().waitFor();
-    await guest.fill("#event-search", "Bayan Lepas");
-    const card = guest.locator(".ev-card");
-    const id = await card.getAttribute("data-event");
-    const title = await card.locator("h3").innerText();
-    await card.locator("a").click();
-    await guest.locator("#login-context").waitFor();
-    assert.equal(new URL(guest.url()).searchParams.get("eventId"), id);
-    await guest.click("#signup-toggle");
-    await guest.fill("#signup-name", "Test Attendee");
-    await guest.fill("#login-email", "attendee@example.test");
-    await guest.fill("#login-password", "SampleTest123!");
-    await guest.click("#login-submit");
-    await guest.locator(`[data-register="${id}"]`).waitFor();
-    assert.equal(await card.count(), 1);
-    assert.equal(await guest.inputValue("#event-filter"), "selected");
-    assert.equal(await card.locator("h3").innerText(), title);
-    assert.equal(await guest.locator("[data-ticket]").count(), 0);
-    await guest.click(`[data-register="${id}"]`);
-    await guest.locator("#ticket-qr").waitFor();
-    await assertText(guest, "#pass-title", title);
-    await guest.click("#ticket-close");
-    await guest.reload();
-    await guest.locator(`[data-ticket="${id}"]`).waitFor();
-  });
-
-  await check("R7", "A participant gets clear guidance at protected links and can open My e-passes", async () => {
-    for (const destination of ["admin", "operations"]) {
-      await guest.goto("/" + destination + ".html");
-      await guest.locator("#event-access").waitFor();
-      assert.equal(new URL(guest.url()).searchParams.get("access"), destination);
-      assert.match(await guest.innerText("#event-access"), /participant/i);
-      assert.equal(await guest.locator("#ad-list, #op-error").count(), 0);
+  await check("R6", "All five community services are linked and only staff can sign in", async () => {
+    await guest.goto("/");
+    assert.deepEqual(await guest.locator(".feature-card").evaluateAll(links => links.map(a => a.getAttribute("href"))),
+      ["announcements.html", "map.html", "feedback.html", "tracking.html", "admin.html"]);
+    for (const width of [320, 390, 761, 900, 1280]) {
+      await guest.setViewportSize({ width, height: 900 });
+      const fits = await guest.locator(".hero-visual").evaluate(visual => {
+        const bounds = visual.getBoundingClientRect();
+        const cards = Array.from(visual.querySelectorAll(".visual-card"), el => el.getBoundingClientRect());
+        const caption = visual.querySelector(".visual-caption").getBoundingClientRect();
+        return document.documentElement.scrollWidth <= innerWidth && cards.length === 2 &&
+          cards.every(r => r.left >= bounds.left && r.right <= bounds.right) &&
+          cards[0].bottom <= cards[1].top && cards[1].bottom <= caption.top;
+      });
+      assert.ok(fits, "Homepage cards must fit without clipping at " + width + "px");
     }
-    await guest.click('nav a[href="events.html?view=mine"]');
-    await guest.locator(".ev-card [data-ticket]").waitFor();
-    assert.equal(await guest.inputValue("#event-filter"), "mine");
-    assert.equal(await guest.locator(".ev-card").count(), 1);
-    await guest.click("#events-logout");
-    await guest.locator("#events-login").waitFor();
+    await guest.click('.hero-actions [href="map.html"]');
+    await guest.locator("#map-results [data-site]").first().waitFor();
     await checkRedirect(guest);
-    await guest.fill("#login-email", "attendee@example.test");
-    await guest.fill("#login-password", "SampleTest123!");
-    await guest.click("#login-submit");
-    await guest.locator("#event-access").waitFor();
-    assert.match(await guest.innerText("#event-access"), /staff and administrators/i);
-    assert.equal(new URL(guest.url()).searchParams.get("access"), "admin");
+    assert.equal(await guest.locator("#signup-toggle, #signup-name, a[href*='events.html']").count(), 0);
   });
 
-  await check("R8", "Existing participants return to the right session after signing in", async () => {
-    await visitor.goto("/events.html");
-    await visitor.locator(".ev-card").first().waitFor();
-    await visitor.fill("#event-search", "George Town");
-    const id = await visitor.locator(".ev-card").getAttribute("data-event");
-    await visitor.click(".ev-card a");
-    await visitor.fill("#login-email", "attendee@example.test");
-    await visitor.fill("#login-password", "SampleTest123!");
-    await visitor.click("#login-submit");
-    await visitor.locator(`[data-register="${id}"]`).waitFor();
-    assert.equal(await visitor.locator(".ev-card").count(), 1);
-    await visitor.goto("/events.html?eventId=999999");
-    await visitor.locator("#event-message").waitFor();
-    assert.match(await visitor.innerText("#event-message"), /unavailable/i);
+  await check("R7", "An invalid photo does not block a corrected report", async () => {
+    await guest.goto("/feedback.html");
+    await guest.setInputFiles("#feedback-photo", { name: "bad.txt", mimeType: "text/plain", buffer: Buffer.from("invalid") });
+    await guest.locator("#photo-error").waitFor();
+    await guest.fill("#feedback-title", "Missing signs");
+    await guest.selectOption("#feedback-area", "gelugor");
+    await guest.selectOption("#feedback-category", "Road access");
+    await guest.fill("#feedback-location", "North entrance");
+    await guest.fill("#feedback-description", "There is no sign for the new footpath.");
+    await guest.click("#submit-feedback");
+    await guest.locator("#receipt-reference").waitFor();
+    assert.match(await guest.inputValue("#receipt-reference"), /^MC-FB-/);
+  });
+
+  await check("R8", "Staff dashboard keeps the feedback queue and notice publisher", async () => {
+    await staff.goto("/admin.html");
+    await staff.locator("#ad-list [data-reference]").first().waitFor();
+    assert.equal(await staff.isVisible("#ad-tab-users"), false);
+    await staff.click("#ad-tab-announcements");
+    await staff.click("#ad-publisher summary");
+    await staff.locator("#ad-notice-form").waitFor();
+    assert.equal(await staff.locator('a[href*="events.html"],a[href*="operations.html"]').count(), 0);
   });
 }
 
