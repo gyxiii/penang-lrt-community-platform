@@ -15,4 +15,10 @@ if (process.getuid() === 0) {
   process.setuid(1000);
 }
 fs.accessSync(mount, fs.constants.R_OK | fs.constants.W_OK | fs.constants.X_OK);
-require('./server.js');
+const { preservePreviousRelease } = require('./lib/cutover-backup');
+preservePreviousRelease(process.env.DB_FILE)
+  .then(() => require('./server.js'))
+  .catch(error => {
+    console.error('Railway startup stopped:', error.message);
+    process.exitCode = 1;
+  });

@@ -136,7 +136,8 @@ The [hosted site](https://mutiarachat-production.up.railway.app/) runs a single 
 4. Enable the public HTTPS domain and use `/api/health` for health checks. The
    [live health endpoint](https://mutiarachat-production.up.railway.app/api/health)
    should return `ok: true` and `database: "ready"`.
-5. Existing production databases are checked in query-only mode. Startup never reseeds them or upgrades their tables. A failed integrity or schema check stops startup. The connection becomes writable for normal requests after verification. Only a fresh deployment creates initial records.
+5. Before opening an existing pre-cutover database, the Railway launcher uses the Node 24 SQLite backup API to make a one-time private copy at `/app/data/recovery/before-lrt-cutover.sqlite`. It verifies integrity, schema and row contents before serving requests. The copy survives restarts on this volume and is never overwritten. It cannot protect against loss of the volume itself.
+   Existing production databases are checked in query-only mode. Startup never reseeds them or upgrades their tables. A failed integrity or schema check stops startup. The connection becomes writable for normal requests after verification. Only a fresh deployment creates initial records.
 6. The local restart test stores a feedback response and a linked map notice in a temporary file, then verifies that both survive a restart.
 
 ### Other deployment options
