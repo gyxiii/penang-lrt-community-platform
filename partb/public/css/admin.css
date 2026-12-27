@@ -83,6 +83,26 @@
 .ad-notice h3 { margin: 0; font-size: .95rem; line-height: 1.35; }
 .ad-notice p { margin: 0; color: var(--teal-dark); font-size: .75rem; font-weight: 650; }
 .ad-notice small { color: var(--muted); font-size: .72rem; line-height: 1.55; }
+.ad-notice-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: auto; }
+.ad-notice-actions .text-link { margin-top: 0; }
+.ad-notice-actions span { display: flex; gap: 16px; margin-left: auto; }
+.ad-notice-actions button { position: relative; border: 0; padding: 0; background: none; color: var(--teal); font-size: .82rem; font-weight: 700; cursor: pointer; }
+.ad-notice-actions button::after { content: ""; position: absolute; inset: -6px; }
+.ad-notice-actions button:hover { text-decoration: underline; }
+.ad-notice-actions [data-action="delete"] { color: #a43431; }
+.ad-notice-actions button:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+.ad-delete-dialog { width: min(430px, calc(100% - 32px)); padding: 24px; color: var(--ink); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); overflow-wrap: anywhere; }
+.ad-delete-dialog::backdrop { background: #152b3a80; }
+.ad-delete-dialog h2 { font-size: 1.2rem; margin-bottom: 12px; }
+.ad-delete-dialog p { font-size: .88rem; color: var(--muted); }
+#ad-delete-notice { color: var(--ink); font-weight: 650; }
+.ad-delete-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 10px; margin-top: 20px; }
+#ad-delete-confirm { background: #a43431; color: white; }
+#ad-delete-confirm:hover { background: #812523; }
+@media (max-width: 380px) {
+  .ad-notice-actions .text-link, .ad-notice-actions button { font-size: .76rem; line-height: 1.3125rem; }
+  .ad-delete-actions .button { flex: 1 0 100%; }
+}
 @media (max-width: 1020px) {
   .ad-workspace { grid-template-columns: 1fr; }
 }

@@ -2,6 +2,7 @@
 /* MutiaraChat — Part B full-stack server.
  * Session middleware and API router for construction notices and feedback. */
 const http = require("node:http");
+const { createHash } = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
 const { openDb, transaction, demoAccounts, nowIso, listAnnouncements, getAnnouncement, listLocations, getFeedback, listFeedback, stats } = require("./lib/db");
@@ -288,28 +289,73 @@ async function handleUpdateFeedback(req, res, session, reference) {
   return json(res, 200, getFeedback(db, record.id));
 }
 
-async function handleCreateAnnouncement(req, res, session) {
+function noticeTag(item) {
+  return '"' + createHash("sha256").update(JSON.stringify(item)).digest("base64url") + '"';
+}
+
+// Check the exact version the officer saw inside the same transaction as the write.
+function currentNotice(req, id) {
+  const item = getAnnouncement(db, id);
+  if (!item) throw Object.assign(new Error("Announcement not found."), { status: 404 });
+  const expected = req.headers["if-match"];
+  if (expected !== undefined && expected !== "*" && expected !== noticeTag(item)) {
+    throw Object.assign(new Error("This notice has changed. Review the latest version before trying again."), { status: 412 });
+  }
+  return item;
+}
+
+async function handleSaveAnnouncement(req, res, session, id) {
   if (!requireRole(session, ["staff", "admin"])) return fail(res, 403, "Staff sign-in required.");
 
   const body = await readJson(req, 32 * 1024);
-  const { title, type, area, startDate, endDate, impact, access, locationId, site } = validateAnnouncement(body);
-  if (locationId && !db.prepare("SELECT 1 FROM locations WHERE id = ? AND area = ?").get(locationId, area)) {
-    throw new ValidationError({ locationId: "Select a work area within the chosen area." });
-  }
-  const id = `MC-${randomToken(9).toUpperCase()}`;
-  const place = site ? `CS-${randomToken(9).toUpperCase()}` : locationId || null;
+  const editing = id !== undefined;
+  if (!editing) id = `MC-${randomToken(9).toUpperCase()}`;
   transaction(db, () => {
+    const previous = editing ? currentNotice(req, id) : null;
+    if (editing && !["title", "type", "area", "startDate", "endDate", "impact", "access", "locationId", "location"]
+      .some(key => Object.hasOwn(body, key))) {
+      throw new ValidationError({ notice: "Provide at least one announcement field to update." });
+    }
+    // GET returns a display name for location. A write accepts a new site object or an existing ID.
+    const fields = editing ? { ...previous, location: undefined,
+      locationId: body.location != null ? null : previous.locationId, ...body } : body;
+    const { title, type, area, startDate, endDate, impact, access, locationId, site } = validateAnnouncement(fields);
+    if ((previous?.locationId && !site && !locationId) ||
+        (locationId && !db.prepare("SELECT 1 FROM locations WHERE id = ? AND area = ?").get(locationId, area))) {
+      throw new ValidationError({ locationId: "Select a work area within the chosen area." });
+    }
+    const place = site ? `CS-${randomToken(9).toUpperCase()}` : locationId || null;
     if (site) {
       db.prepare("INSERT INTO locations (id, name, area, lat, lng) VALUES (?, ?, ?, ?, ?)")
         .run(place, site.name, area, site.lat, site.lng);
     }
-    db.prepare(`INSERT INTO announcements (id, title, type, area, location_id, start_date, end_date, impact, access, published, created_by, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`)
-      .run(id, title, type, area, place, startDate, endDate, impact, access, session.user_id, nowIso());
+    if (editing) {
+      db.prepare(`UPDATE announcements SET title = ?, type = ?, area = ?, location_id = ?,
+        start_date = ?, end_date = ?, impact = ?, access = ? WHERE id = ? AND published = 1`)
+        .run(title, type, area, place, startDate, endDate, impact, access, id);
+    } else {
+      db.prepare(`INSERT INTO announcements (id, title, type, area, location_id, start_date, end_date, impact, access, published, created_by, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`)
+        .run(id, title, type, area, place, startDate, endDate, impact, access, session.user_id, nowIso());
+    }
     db.prepare("INSERT INTO audit_log (actor, action, target, at) VALUES (?, ?, ?, ?)")
-      .run(session.email, "announcement.create", id, nowIso());
+      .run(session.email, editing ? "announcement.update" : "announcement.create", id, nowIso());
   });
-  return json(res, 201, getAnnouncement(db, id));
+  const item = getAnnouncement(db, id);
+  return json(res, editing ? 200 : 201, item, { ETag: noticeTag(item) });
+}
+
+function handleDeleteAnnouncement(req, res, session, id) {
+  if (!requireRole(session, ["staff", "admin"])) return fail(res, 403, "Staff sign-in required.");
+  transaction(db, () => {
+    currentNotice(req, id);
+    // Keep the ID reserved so demo seeding cannot recreate a deleted notice on restart.
+    // All notice reads filter on published. Other notices can still use the same site.
+    db.prepare("UPDATE announcements SET published = 0 WHERE id = ? AND published = 1").run(id);
+    db.prepare("INSERT INTO audit_log (actor, action, target, at) VALUES (?, ?, ?, ?)")
+      .run(session.email, "announcement.delete", id, nowIso());
+  });
+  return json(res, 200, { ok: true, id });
 }
 
 async function handleCreateUser(req, res, session) {
@@ -450,18 +496,27 @@ const server = http.createServer(async (req, res) => {
       }
 
       if (method === "GET" && pathname === "/api/announcements") {
-        return json(res, 200, listAnnouncements(db, {
+        const notices = listAnnouncements(db, {
           q: url.searchParams.get("q") || "",
           area: url.searchParams.get("area") || "",
           type: url.searchParams.get("type") || "",
-        }));
+        });
+        if (session && url.searchParams.get("manage") === "1") {
+          for (const item of notices) item.etag = noticeTag(item);
+        }
+        return json(res, 200, notices);
       }
       const noticeMatch = pathname.match(/^\/api\/announcements\/([^/]+)$/);
-      if (method === "GET" && noticeMatch) {
-        const item = getAnnouncement(db, decodeURIComponent(noticeMatch[1]));
-        return item ? json(res, 200, item) : fail(res, 404, "Announcement not found.");
+      if (noticeMatch) {
+        const id = decodeURIComponent(noticeMatch[1]);
+        if (method === "GET") {
+          const item = getAnnouncement(db, id);
+          return item ? json(res, 200, item, { ETag: noticeTag(item) }) : fail(res, 404, "Announcement not found.");
+        }
+        if (method === "PATCH") return await handleSaveAnnouncement(req, res, session, id);
+        if (method === "DELETE") return handleDeleteAnnouncement(req, res, session, id);
       }
-      if (method === "POST" && pathname === "/api/announcements") return await handleCreateAnnouncement(req, res, session);
+      if (method === "POST" && pathname === "/api/announcements") return await handleSaveAnnouncement(req, res, session);
 
       if (method === "GET" && pathname === "/api/locations") return json(res, 200, listLocations(db));
 

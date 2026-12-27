@@ -67,6 +67,11 @@ Anyone with a feedback reference can retrieve the report, its attachment and its
    **Publish an announcement**. Choose an existing site in the selected area or
    enter a new site name, latitude and longitude. For example, use Gelugor and
    `5.3595, 100.3112`. Publish and open the public map to check the linked notice.
+   To revise the notice, choose **Edit** on its card, update the form and select
+   **Save changes**. The reference and public link stay the same, even if you
+   move the notice to a new map location. **Cancel edit** discards the draft.
+   To remove a notice, choose **Delete**, check the title and reference, then
+   confirm with **Delete notice**. Other notices at the site remain available.
 5. **Accounts** — Sign in as an administrator. The **Accounts** tab lets administrators
    create staff and administrator accounts and change another user's role. A role
    change ends that user's current sessions. Administrators cannot change their own role.
@@ -92,10 +97,10 @@ Run from `partb/`. Each suite runs independently with isolated temporary data.
 
 | Command | Coverage |
 |---|---|
-| `npm test` | 17 core API checks and 37 additional checks for permissions, sessions, request validation, image handling, coordinates, notice upgrades, tracking, restart persistence and production configuration |
+| `npm test` | 17 core API checks and 51 additional checks for permissions, sessions, request validation, image handling, coordinates, notice management, tracking, restart persistence and production configuration |
 | `npm run test:session` | Session clocks, HTTPS proxy settings and idle expiry |
 | `npm run test:scope` | Active tables, removed routes, permissions, synthetic historical records and production restarts without database changes |
-| `npm run test:uat` | 20 automated browser scenarios for notices, mobile navigation, linked map locations, staff access, feedback and tracking |
+| `npm run test:uat` | 26 automated browser scenarios for publishing, editing and deleting notices, conflicting changes, mobile navigation, linked map locations, staff access, feedback and tracking |
 
 The API tests use disposable databases. Browser checks use an in-memory database and loopback requests only. They require Playwright to be available to Node and use an installed Edge browser on Windows. The street tile service and external deployments are outside these checks.
 
@@ -152,11 +157,16 @@ service and a writable SQLite database.
 
 The browser uses [js/api.js](public/js/api.js). Clients should first fetch
 `GET /api/auth/me`, keep the cookies and send the current `mc_csrf` cookie value
-in `X-CSRF-Token` on every POST and PATCH, including sign-in and sign-out.
+in `X-CSRF-Token` on every POST, PATCH and DELETE, including sign-in and sign-out.
 The token rotates at sign-in and sign-out. Send request bodies as JSON objects.
 The server checks the host of any supplied Origin header.
 
 In this table, **staff** includes administrators.
+
+The dashboard requests `GET /api/announcements?manage=1` to get each notice's
+`etag`. A single notice also returns an `ETag` header. Send that value as
+`If-Match` with PATCH or DELETE to protect a colleague's changes. A stale
+version returns HTTP 412. Review the latest notice before trying again.
 
 | Method | Path | Access | Function |
 |---|---|---|---|
@@ -168,6 +178,8 @@ In this table, **staff** includes administrators.
 | GET | `/api/announcements` | Public | Filter published notices by `q`, `area` and `type` |
 | GET | `/api/announcements/:id` | Public | Read one published notice |
 | POST | `/api/announcements` | Staff | Publish a notice, optionally with an existing `locationId` or a new `location` object containing `name`, `lat` and `lng` |
+| PATCH | `/api/announcements/:id` | Staff | Update the supplied notice fields and keep the reference. Use `locationId` or `location` to change the linked site. |
+| DELETE | `/api/announcements/:id` | Staff | Remove a notice from the dashboard, public list, detail page and map |
 | GET | `/api/locations` | Public | Read locations and coordinates |
 | POST | `/api/feedback` | Public | Submit a report and obtain a reference |
 | GET | `/api/feedback/:ref` | Public | Retrieve a report, optional photo and history |
@@ -191,8 +203,10 @@ In this table, **staff** includes administrators.
 - Public tracking requires a reference. A visible result checks for new history every
   15 seconds and when the tab becomes active. The optional `since` parameter holds
   the number of entries already shown, so unchanged reports do not resend the photo.
-  The app has no email delivery or push notification service. Staff can publish new
-  announcements. Editing or removing published notices is outside the current API.
+  The app has no email delivery or push notification service.
+- Deleting an announcement sets `published` to 0. The database keeps its reference
+  so that restarting the demo cannot recreate a deleted sample. Each successful
+  publication, edit or deletion records the officer and notice ID in the audit log.
 
 ## Third-party components
 

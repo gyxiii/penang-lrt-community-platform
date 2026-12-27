@@ -15,8 +15,9 @@ window.MC = (() => {
     catch { return null; }
   }
 
-  async function request(method, path, body) {
+  async function request(method, path, body, etag) {
     const headers = { Accept: "application/json" };
+    if (etag) headers["If-Match"] = etag;
     if (body) headers["Content-Type"] = "application/json";
     // A form may have stayed open beyond the eight-hour cookie lifetime.
     if (method !== "GET") {
@@ -85,7 +86,8 @@ window.MC = (() => {
   return {
     get: (path) => request("GET", path),
     post: (path, body) => request("POST", path, body),
-    patch: (path, body) => request("PATCH", path, body),
+    patch: (path, body, etag) => request("PATCH", path, body, etag),
+    remove: (path, etag) => request("DELETE", path, undefined, etag),
     csrfToken,
     sessionChannel,
     escapeHTML,

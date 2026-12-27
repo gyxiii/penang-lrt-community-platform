@@ -52,8 +52,73 @@ function client() {
       const [key, value] = line.split(";")[0].split("=");
       if (value) jar.set(key, value); else jar.delete(key);
     }
-    return { status: response.status, data: await response.json(), cookies: response.headers.getSetCookie() };
+    return { status: response.status, data: await response.json(), cookies: response.headers.getSetCookie(),
+      etag: response.headers.get("etag") };
   };
+}
+
+async function checkNoticeManagement({ guest, staff, admin, item, samples }) {
+  const list = "/api/announcements";
+  const route = list + "/" + item.id;
+  const before = await guest("GET", route);
+  const managed = (await staff("GET", list + "?manage=1")).data.find(n => n.id === item.id);
+  pass("The dashboard gets the current notice version", before.etag && managed.etag === before.etag);
+  const match = { "If-Match": before.etag };
+  const update = { title: "Updated pedestrian access at Gate C", locationId: "CS-GE-01" };
+  for (const method of ["PATCH", "DELETE"]) {
+    const body = method === "PATCH" ? update : null;
+    pass("Only signed-in staff can " + method + " a notice", (await guest(method, route, body, match)).status === 403);
+    pass(method + " requires a CSRF token and a matching origin",
+      (await staff(method, route, body, { "X-CSRF-Token": "" })).status === 403 &&
+      (await admin(method, route, body, { Origin: "https://other.example" })).status === 403);
+  }
+  for (const fields of [{}, { published: 0 }, { title: "no" }, { endDate: "2026-10-01" }, { locationId: "CS-BL-01" },
+    { locationId: "" }, { location: { name: "Gate C", lat: 91, lng: 100 } }]) {
+    assert.equal((await admin("PATCH", route, fields, match)).status, 422);
+  }
+  pass("Invalid edits leave the original record and locations intact",
+    (await guest("GET", route)).etag === before.etag && (await guest("GET", "/api/locations")).data.length === 4);
+  const moved = await staff("PATCH", route, update, match);
+  pass("Editing keeps the original reference, unchanged fields and shared location",
+    moved.status === 200 && moved.data.id === item.id && moved.data.title === update.title &&
+    moved.data.location === "Gelugor" && moved.data.access === item.access && moved.etag !== before.etag &&
+    (await guest("GET", list)).data.filter(n => n.locationId === item.locationId).length === 1);
+  pass("Stale edits and deletes cannot overwrite a colleague's changes",
+    (await admin("PATCH", route, { title: "Obsolete edit" }, match)).status === 412 &&
+    (await admin("DELETE", route, null, match)).status === 412);
+  const site = { name: "Gate C", lat: 5.365, lng: 100.31 };
+  const changed = await admin("PATCH", route, { location: site }, { "If-Match": moved.etag });
+  const places = (await guest("GET", "/api/locations")).data;
+  pass("An administrator can link a new site without creating another notice",
+    changed.status === 200 && places.length === 5 && places.some(p => p.id === changed.data.locationId &&
+      p.lat === site.lat && p.lng === site.lng) && (await guest("GET", list)).data.length === 10);
+  const removed = await staff("DELETE", route, null, { "If-Match": changed.etag });
+  pass("Deleting removes the notice from search and detail",
+    removed.status === 200 && removed.data.id === item.id && (await guest("GET", route)).status === 404 &&
+    (await guest("GET", list + "?q=" + item.id)).data.length === 0);
+  pass("Deleted notices cannot be edited or deleted again",
+    (await admin("PATCH", route, update)).status === 404 && (await staff("DELETE", route)).status === 404);
+  const demo = list + "/MC-DEMO-006";
+  const neighbour = samples.find(n => n.id === "MC-DEMO-002");
+  pass("Deleting a sample leaves its neighbour and the shared map site intact",
+    (await admin("DELETE", demo)).status === 200 &&
+    (await guest("GET", list + "/" + neighbour.id)).data.locationId === neighbour.locationId &&
+    (await guest("GET", "/api/locations")).data.some(p => p.id === neighbour.locationId));
+  const edited = await staff("PATCH", list + "/" + neighbour.id, { title: update.title });
+  assert.equal(edited.status, 200);
+  await stop();
+  const audit = new DatabaseSync(file, { readOnly: true });
+  try {
+    const rows = audit.prepare("SELECT action, actor FROM audit_log WHERE target = ? ORDER BY id").all(item.id);
+    pass("Each successful change has exactly one audit entry",
+      rows.map(r => r.action).join() === "announcement.create,announcement.update,announcement.update,announcement.delete" &&
+      rows[2].actor === "admin@mutiara.local" && rows[3].actor === "staff@mutiara.local");
+  } finally { audit.close(); }
+  await start();
+  const retained = (await guest("GET", list)).data;
+  pass("Edits persist and neither sample nor staff deletions reappear after restart",
+    retained.length === 8 && !retained.some(n => n.id === item.id || n.id === "MC-DEMO-006") &&
+    retained.some(n => n.id === neighbour.id && n.title === update.title));
 }
 
 async function run() {
@@ -148,6 +213,7 @@ async function run() {
   await start();
   assert.deepEqual((await client()("GET", notices)).data, upgraded);
   pass("A second restart creates no duplicates and keeps announcement dates fixed", upgraded.length === 10);
+  await checkNoticeManagement({ guest, staff, admin, item, samples });
   await stop();
   const secret = () => randomBytes(20).toString("hex");
   const password = secret();

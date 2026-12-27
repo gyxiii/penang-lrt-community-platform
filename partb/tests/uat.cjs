@@ -182,6 +182,7 @@ async function run(browser, baseURL) {
   });
 
   await regressionChecks(staff, guest, visitor, tracking, sample, note);
+  await noticeChecks(staff, visitor, browser, baseURL);
 
   await check("12", "After sign-out, revisiting the admin page requires sign-in", async () => {
     await staff.click("#ad-logout");
@@ -365,6 +366,146 @@ async function regressionChecks(staff, guest, visitor, tracking, sample, note) {
   });
 }
 
+async function noticeChecks(staff, visitor, browser, baseURL) {
+  const title = "Gelugor North walkway diversion";
+  const revised = "Gelugor North crossing update";
+  const card = staff.locator(".ad-notice").filter({ hasText: title });
+  let id;
+
+  await check("N1", "Publishing still works and cancelling an edit preserves the original notice", async () => {
+    await staff.fill("#ad-notice-title", title);
+    await staff.selectOption("#ad-notice-type", "Pedestrian access");
+    await staff.selectOption("#ad-notice-area", "gelugor");
+    await staff.selectOption("#ad-notice-location", "CS-GE-01");
+    await staff.fill("#ad-start-date", "2026-12-27");
+    await staff.fill("#ad-end-date", "2027-01-03");
+    await staff.fill("#ad-impact", "A temporary diversion affects pedestrians.");
+    await staff.fill("#ad-access", "Use the north entrance.");
+    await staff.click("#ad-publish");
+    await staff.locator("#ad-notice-success").filter({ hasText: "Published" }).waitFor();
+    id = await card.getAttribute("data-notice-id");
+    assert.ok(id.startsWith("MC-"));
+    await card.locator('[data-action="edit"]').click();
+    assert.equal(await staff.inputValue("#ad-notice-title"), title);
+    assert.equal(await staff.inputValue("#ad-notice-location"), "CS-GE-01");
+    assert.equal(await staff.inputValue("#ad-end-date"), "2027-01-03");
+    await staff.fill("#ad-notice-title", "Discard this edit");
+    await staff.click("#ad-notice-cancel");
+    await assertText(staff, "#ad-publisher summary", "Publish an announcement");
+    assert.equal(await staff.inputValue("#ad-notice-title"), "");
+    await visitor.goto("/announcement-detail.html?id=" + id);
+    await assertText(visitor, "#announcement-detail h1", title);
+  });
+
+  const selected = staff.locator(`[data-notice-id="${id}"]`);
+  await check("N2", "An edit keeps the ID and filters, updates the public page and links a new marker", async () => {
+    await staff.fill("#ad-announcement-search", id);
+    await staff.locator("#ad-announcement-results").filter({ hasText: /^1 matching/ }).waitFor();
+    await selected.locator('[data-action="edit"]').click();
+    await staff.fill("#ad-notice-title", revised);
+    await staff.selectOption("#ad-notice-location", "new");
+    await staff.fill("#ad-location-name", "Gelugor North Crossing");
+    await staff.fill("#ad-lat", "5.365");
+    await staff.fill("#ad-lng", "100.310");
+    await staff.fill("#ad-access", "Use the marked entrance to the east.");
+    await staff.click("#ad-publish");
+    await staff.locator("#ad-notice-success").filter({ hasText: "Updated " + id }).waitFor();
+    await selected.locator("h3").filter({ hasText: revised }).waitFor();
+    assert.equal(await staff.inputValue("#ad-announcement-search"), id);
+    await visitor.reload();
+    await assertText(visitor, "#announcement-detail h1", revised);
+    await visitor.click("#view-impact-map");
+    await assertText(visitor, "#map-detail h2", "Gelugor North Crossing");
+    await assertText(visitor, "#map-detail h3", revised);
+    assert.match(await visitor.innerText("#map-detail"), /5\.365000, 100\.310000/);
+    assert.match(await visitor.innerText("#map-detail"), /marked entrance to the east/);
+    assert.equal(new URL(visitor.url()).searchParams.get("notice"), id);
+  });
+
+  await check("N3", "Mobile edit preserves the new site and cancelling deletion keeps the record", async () => {
+    await staff.setViewportSize({ width: 320, height: 720 });
+    await selected.locator('[data-action="edit"]').click();
+    await staff.locator("#ad-notice-location option:checked").filter({ hasText: "Gelugor North Crossing" }).waitFor({ state: "attached" });
+    await staff.fill("#ad-impact", "The pedestrian diversion now starts at the bus stop.");
+    await staff.click("#ad-publish");
+    await selected.locator("p").filter({ hasText: "bus stop" }).waitFor();
+    await selected.locator('[data-action="delete"]').click();
+    await assertText(staff, "#ad-delete-notice", revised + " · " + id);
+    assert.ok(await staff.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    assert.equal(await staff.evaluate(() => document.activeElement.id), "ad-delete-cancel");
+    await staff.click("#ad-delete-cancel");
+    await visitor.reload();
+    await assertText(visitor, "#map-detail h2", "Gelugor North Crossing");
+    assert.match(await visitor.innerText("#map-detail"), /bus stop/);
+  });
+
+  await check("N4", "Deleting removes the public detail and unused marker while keeping the other sites", async () => {
+    await selected.locator('[data-action="delete"]').click();
+    await staff.click("#ad-delete-confirm");
+    await staff.locator("#ad-notice-success").filter({ hasText: "Deleted " + id }).waitFor();
+    await staff.locator("#ad-announcement-empty").waitFor();
+    assert.equal(await selected.count(), 0);
+    await visitor.reload();
+    await visitor.locator("#map-results [data-site]").first().waitFor();
+    assert.doesNotMatch(await visitor.innerText("#map-results"), /Gelugor North Crossing/);
+    assert.ok(await visitor.isVisible('#map-results [data-site="CS-GE-01"]'));
+    await visitor.goto("/announcement-detail.html?id=" + id);
+    await assertText(visitor, "#announcement-detail h1", "Announcement not found");
+    await staff.click("#ad-announcement-reset");
+    await staff.locator(".ad-notice").first().waitFor();
+    await staff.setViewportSize({ width: 1400, height: 900 });
+  });
+
+  await check("N5", "Stale edits and deletions preserve a second officer's changes", async () => {
+    const admin = await newPage(browser, baseURL, 1366);
+    await checkRedirect(admin);
+    await admin.fill("#login-email", "admin@mutiara.local");
+    await admin.fill("#login-password", "Admin123!");
+    await admin.click("#login-submit");
+    await admin.click("#ad-tab-announcements");
+    const target = '[data-notice-id="MC-DEMO-002"]';
+    const latest = "Revised pedestrian route";
+    await staff.click(target + ' [data-action="edit"]');
+    await staff.fill("#ad-notice-title", "Unsaved staff revision");
+    await admin.click(target + ' [data-action="edit"]');
+    await admin.fill("#ad-notice-title", latest);
+    await admin.click("#ad-publish");
+    await admin.locator(target + " h3").filter({ hasText: latest }).waitFor();
+    await staff.click("#ad-publish");
+    await staff.locator("#ad-notice-error").filter({ hasText: "notice has changed" }).waitFor();
+    assert.equal(await staff.inputValue("#ad-notice-title"), "Unsaved staff revision");
+    await staff.locator(target + " h3").filter({ hasText: latest }).waitFor();
+    await staff.click("#ad-notice-cancel");
+    await staff.click(target + ' [data-action="delete"]');
+    await admin.click(target + ' [data-action="edit"]');
+    await admin.fill("#ad-notice-title", "Signed crossing by the station");
+    await admin.click("#ad-publish");
+    await admin.locator(target + " h3").filter({ hasText: "Signed crossing" }).waitFor();
+    await staff.click("#ad-delete-confirm");
+    await staff.locator("#ad-notice-action-error").filter({ hasText: "notice has changed" }).waitFor();
+    await staff.locator(target + " h3").filter({ hasText: "Signed crossing" }).waitFor();
+    await visitor.goto("/announcement-detail.html?id=MC-DEMO-002");
+    await assertText(visitor, "#announcement-detail h1", "Signed crossing by the station");
+    await admin.context().close();
+  });
+
+  await check("N6", "Text edits do not add a marker to a notice created without coordinates", async () => {
+    const unlinked = await staff.evaluate(() => window.MC.post("/api/announcements", {
+      title: "Walkway information", area: "gelugor", type: "Pedestrian access",
+      startDate: "2026-12-27", endDate: "2027-01-03", impact: "A route is changing.", access: "Follow signs."
+    }));
+    await staff.fill("#ad-announcement-search", unlinked.id);
+    const row = staff.locator(`[data-notice-id="${unlinked.id}"]`);
+    await row.locator('[data-action="edit"]').click();
+    await staff.fill("#ad-notice-title", "Updated walkway information");
+    await staff.click("#ad-publish");
+    await row.locator("h3").filter({ hasText: "Updated walkway information" }).waitFor();
+    assert.equal(await staff.locator('#ad-notice-success a[href^="map.html"]').count(), 0);
+    const result = await visitor.evaluate(id => window.MC.get("/api/announcements/" + id), unlinked.id);
+    assert.equal(result.locationId, null);
+  });
+}
+
 async function main() {
   let browser;
   try {
@@ -374,14 +515,14 @@ async function main() {
     browser = await chromium.launch({ channel, headless: true });
     console.log(`Local UAT: ${baseURL}, ${channel || "chromium"} ${browser.version()}, Node ${process.version}`);
     await run(browser, baseURL);
-    assert.equal(passed, 20);
+    assert.equal(passed, 26);
   } finally {
     try {
       if (browser) await browser.close();
     } finally {
       server.close();
       server.closeAllConnections();
-      console.log(`${passed}/20 local browser scenarios passed`);
+      console.log(`${passed}/26 local browser scenarios passed`);
     }
   }
 }

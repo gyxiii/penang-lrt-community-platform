@@ -7,10 +7,10 @@
   <title>Administrative Dashboard | MutiaraChat</title>
   <link rel="stylesheet" href="css/style.css?v=4e48448722">
   <link rel="stylesheet" href="css/feedback.css?v=114b83ce56">
-  <link rel="stylesheet" href="css/admin.css?v=9a4e8f6989">
-  <script src="js/api.js?v=11ac6e3f3b" defer></script>
+  <link rel="stylesheet" href="css/admin.css?v=3952a4d579">
+  <script src="js/api.js?v=e84acbd3fd" defer></script>
   <script src="js/app.js?v=08f3bbf807" defer></script>
-  <script src="js/admin.js?v=788507dcbb" defer></script>
+  <script src="js/admin.js?v=d1445b536c" defer></script>
 </head>
 <body>
   <a class="mc-skip-link" href="#main-content">Skip to content</a>
@@ -118,11 +118,13 @@
             <p class="mc-field-error mc-field-wide" id="ad-notice-error" role="alert" hidden></p>
             <div class="mc-form-actions mc-field-wide">
               <button class="button button-primary" id="ad-publish" type="submit">Publish notice</button>
+              <button class="button button-secondary" id="ad-notice-cancel" type="button" hidden>Cancel edit</button>
               <span class="mc-field-hint">The notice will appear immediately in the public list and on the map.</span>
             </div>
           </form>
         </details>
         <p class="ad-update-success" id="ad-notice-success" role="status" tabindex="-1" hidden></p>
+        <p class="mc-message mc-message-error" id="ad-notice-action-error" role="alert" tabindex="-1" hidden></p>
         <div class="ad-filters">
           <div class="field ad-search"><label for="ad-announcement-search">Search announcements</label><input id="ad-announcement-search" type="search" maxlength="80" spellcheck="false" placeholder="Title, location or reference"><span class="mc-field-hint">Lists every published notice in the database.</span></div>
           <div class="field"><label for="ad-announcement-area">Area</label><select id="ad-announcement-area"><option value="">All areas</option></select></div>
@@ -131,6 +133,15 @@
         </div>
         <p class="results-count" id="ad-announcement-results" role="status"></p>
         <div class="ad-notices" id="ad-announcements"></div>
+        <dialog class="ad-delete-dialog" id="ad-delete-dialog" aria-labelledby="ad-delete-heading" aria-describedby="ad-delete-notice ad-delete-info">
+          <h2 id="ad-delete-heading">Delete this announcement?</h2>
+          <p id="ad-delete-notice"></p>
+          <p id="ad-delete-info">This notice will disappear from the public list, map and dashboard. Other notices at the same location will stay published.</p>
+          <div class="ad-delete-actions">
+            <button type="button" class="button button-secondary" id="ad-delete-cancel" autofocus>Cancel</button>
+            <button type="button" class="button" id="ad-delete-confirm">Delete notice</button>
+          </div>
+        </dialog>
         <div class="empty-state ad-empty" id="ad-announcement-empty" hidden><span aria-hidden="true">⌕</span><h2>No matching announcements</h2><p>Reset the filters to see every published notice.</p></div>
       </section>
     </section>

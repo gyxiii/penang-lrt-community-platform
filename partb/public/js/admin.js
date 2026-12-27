@@ -1,7 +1,7 @@
 /* Administrator workspace (Part B: authenticated, database-backed). */
 (() => {
   "use strict";
-  const { get, patch, post, escapeHTML, dateTimeLabel, sessionChannel } = window.MC;
+  const { get, patch, post, remove, escapeHTML, dateTimeLabel, sessionChannel } = window.MC;
   const $ = (id) => document.getElementById(id);
   const channel = sessionChannel();
   // Recheck the dashboard on the server when another tab changes identity.
@@ -14,6 +14,9 @@
     queueRequest: 0,
     detailRequest: 0,
     noticeRequest: 0,
+    locationRequest: 0,
+    editingNotice: null,
+    noticeDirty: false,
     saving: false,
   };
 
@@ -280,14 +283,14 @@
 
   async function loadAnnouncements() {
     const request = ++state.noticeRequest;
-    const items = await get(`/api/announcements?${filterParams(noticeFields)}`);
+    const items = await get(`/api/announcements?manage=1&${filterParams(noticeFields)}`);
     if (request !== state.noticeRequest) return;
     const container = $("ad-announcements");
     $("ad-announcement-empty").hidden = items.length !== 0;
     $("ad-announcement-count").textContent = `${items.length} notice${items.length === 1 ? "" : "s"}`;
     $("ad-announcement-results").textContent = `${items.length} matching notice${items.length === 1 ? "" : "s"}`;
     container.innerHTML = items.map((item) => `
-      <article class="ad-notice">
+      <article class="ad-notice" data-notice-id="${escapeHTML(item.id)}">
         <div class="ad-notice-head">
           <span class="tag">${escapeHTML(item.type)}</span>
           <span class="ad-notice-ref">${escapeHTML(item.id)}</span>
@@ -295,8 +298,85 @@
         <h3>${escapeHTML(item.title)}</h3>
         <p>${escapeHTML(item.impact)}</p>
         <small>${escapeHTML(item.location || item.areaLabel)} · ${escapeHTML(item.startDate)} → ${escapeHTML(item.endDate)} · ${escapeHTML(item.phase)}</small>
-        <a class="text-link" href="announcement-detail.html?id=${encodeURIComponent(item.id)}">View public notice →</a>
+        <div class="ad-notice-actions">
+          <a class="text-link" href="announcement-detail.html?id=${encodeURIComponent(item.id)}">View public notice →</a>
+          <span>
+            <button type="button" data-action="edit" aria-label="Edit ${escapeHTML(item.title)}">Edit</button>
+            <button type="button" data-action="delete" aria-label="Delete ${escapeHTML(item.title)}">Delete</button>
+          </span>
+        </div>
       </article>`).join("");
+    Array.from(container.children).forEach((card, index) => {
+      const item = items[index];
+      card.querySelector('[data-action="edit"]').onclick = () => editNotice(item);
+      card.querySelector('[data-action="delete"]').onclick = () => confirmDelete(item);
+    });
+  }
+
+  function resetNoticeForm() {
+    state.editingNotice = null;
+    state.noticeDirty = false;
+    $("ad-notice-form").reset();
+    $("ad-end-date").removeAttribute("min");
+    fillLocations();
+    $("ad-publisher").querySelector("summary").textContent = "Publish an announcement";
+    $("ad-publish").textContent = "Publish notice";
+    $("ad-notice-cancel").hidden = true;
+    $("ad-notice-error").hidden = true;
+    $("ad-publisher").open = false;
+  }
+
+  function editNotice(item) {
+    if ($("ad-publish").disabled) return;
+    if (state.noticeDirty && !window.confirm("Discard the unsaved form changes and open this notice?")) return;
+    resetNoticeForm();
+    state.editingNotice = item;
+    const form = $("ad-notice-form");
+    for (const field of ["title", "type", "area", "startDate", "endDate", "impact", "access"]) {
+      form.elements.namedItem(field).value = item[field];
+    }
+    $("ad-end-date").min = item.startDate;
+    fillLocations(item.locationId);
+    if (item.locationId && !$("ad-notice-location").value) loadLocations().catch(showError);
+    $("ad-notice-success").hidden = $("ad-notice-action-error").hidden = true;
+    const publisher = $("ad-publisher");
+    publisher.querySelector("summary").textContent = `Edit announcement · ${item.id}`;
+    $("ad-publish").textContent = "Save changes";
+    $("ad-notice-cancel").hidden = false;
+    publisher.open = true;
+    $("ad-notice-title").focus({ preventScroll: true });
+    publisher.scrollIntoView({ block: "start", behavior: "instant" });
+  }
+
+  function confirmDelete(item) {
+    if ($("ad-publish").disabled) return;
+    const dialog = $("ad-delete-dialog");
+    $("ad-delete-notice").textContent = `${item.title} · ${item.id}`;
+    $("ad-delete-confirm").onclick = () => deleteNotice(item);
+    dialog.showModal();
+  }
+
+  async function deleteNotice(item) {
+    const confirm = $("ad-delete-confirm");
+    if (confirm.disabled) return;
+    const dialog = $("ad-delete-dialog");
+    const errorBox = $("ad-notice-action-error");
+    confirm.disabled = $("ad-delete-cancel").disabled = true;
+    errorBox.hidden = $("ad-notice-success").hidden = true;
+    try {
+      await remove(`/api/announcements/${encodeURIComponent(item.id)}`, item.etag);
+      dialog.close();
+      if (state.editingNotice?.id === item.id) resetNoticeForm();
+      showSuccess($("ad-notice-success"), `Deleted ${item.id}. Other notices are unchanged.`);
+      await loadAnnouncements().catch(showError);
+    } catch (error) {
+      dialog.close();
+      await showError(error, errorBox);
+      errorBox.focus();
+      if (error.status === 404 || error.status === 412) await loadAnnouncements().catch(showError);
+    } finally {
+      confirm.disabled = $("ad-delete-cancel").disabled = false;
+    }
   }
 
   function toggleNewLocation() {
@@ -304,55 +384,69 @@
     fields.hidden = fields.disabled = $("ad-notice-location").value !== "new";
   }
 
-  function fillLocations() {
+  function fillLocations(selected = $("ad-notice-location").value) {
     const area = $("ad-notice-area").value;
     const select = $("ad-notice-location");
-    const selected = select.value;
     const matches = state.locations.filter((site) => site.area === area);
     const choices = matches.map((site) => [site.id, `${site.name} (${site.lat}, ${site.lng})`]);
+    // API-created notices may have no marker. Editing text must not assign one.
+    if (area && state.editingNotice && !state.editingNotice.locationId) {
+      choices.unshift(["unlinked", "Keep without a map location"]);
+      if (!selected) selected = "unlinked";
+    }
     if (area) choices.push(["new", "Add a new location…"]);
     select.disabled = !area;
     fillSelect(select, choices, area ? "Choose a map location" : "Choose an area first");
-    if (choices.some(([id]) => id === selected)) select.value = selected;
+    if (selected) select.value = selected;
     else if (matches.length === 1) select.value = matches[0].id;
     toggleNewLocation();
   }
 
   async function loadLocations() {
-    state.locations = await get("/api/locations");
-    fillLocations();
+    const request = ++state.locationRequest;
+    const locations = await get("/api/locations");
+    if (request !== state.locationRequest) return;
+    state.locations = locations;
+    const editing = state.editingNotice;
+    const original = editing?.area === $("ad-notice-area").value ? editing.locationId : "";
+    fillLocations($("ad-notice-location").value || original);
   }
 
-  async function publishNotice(event) {
+  async function saveNotice(event) {
     event.preventDefault();
     const form = event.currentTarget;
     const button = $("ad-publish");
     if (button.disabled) return;
     const { siteName, lat, lng, ...notice } = Object.fromEntries(new FormData(form));
+    if (notice.locationId === "unlinked") delete notice.locationId;
     if (notice.locationId === "new") {
       delete notice.locationId;
       notice.location = { name: siteName, lat: Number(lat), lng: Number(lng) };
     }
-    button.disabled = true;
+    const editing = state.editingNotice;
+    button.disabled = form.inert = true;
     $("ad-notice-error").hidden = true;
-    $("ad-notice-success").hidden = true;
+    $("ad-notice-success").hidden = $("ad-notice-action-error").hidden = true;
     try {
-      const result = await post("/api/announcements", notice);
-      form.reset();
-      $("ad-end-date").removeAttribute("min");
-      fillLocations();
-      $("ad-publisher").open = false;
+      const result = editing
+        ? await patch(`/api/announcements/${encodeURIComponent(editing.id)}`, notice, editing.etag)
+        : await post("/api/announcements", notice);
+      resetNoticeForm();
       const box = $("ad-notice-success");
-      showSuccess(box, `Published ${result.id}. `);
+      showSuccess(box, `${editing ? "Updated" : "Published"} ${result.id}. `);
       const id = encodeURIComponent(result.id);
-      box.insertAdjacentHTML("beforeend", `<a href="announcement-detail.html?id=${id}">View public notice</a>
-        · <a href="map.html?notice=${id}">View on map</a>`);
-      $("ad-announcement-reset").click();
+      box.insertAdjacentHTML("beforeend", `<a href="announcement-detail.html?id=${id}">View public notice</a>`);
+      if (result.locationId) box.insertAdjacentHTML("beforeend", ` · <a href="map.html?notice=${id}">View on map</a>`);
+      if (editing) loadAnnouncements().catch(showError);
+      else $("ad-announcement-reset").click();
       if (notice.location) loadLocations().catch(showError);
     } catch (error) {
-      showError(error, $("ad-notice-error"));
+      await showError(error, $("ad-notice-error"));
+      if (error.status === 404 || error.status === 412) {
+        await Promise.all([loadAnnouncements(), loadLocations()]).catch(showError);
+      }
     } finally {
-      button.disabled = false;
+      button.disabled = form.inert = false;
     }
   }
 
@@ -442,7 +536,18 @@
       $("ad-start-date").addEventListener("input", () => {
         $("ad-end-date").min = $("ad-start-date").value;
       });
-      $("ad-notice-form").addEventListener("submit", publishNotice);
+      $("ad-notice-form").addEventListener("submit", saveNotice);
+      $("ad-notice-form").addEventListener("input", () => { state.noticeDirty = true; });
+      $("ad-notice-cancel").addEventListener("click", () => {
+        const id = state.editingNotice.id;
+        resetNoticeForm();
+        const card = $("ad-announcements").querySelector(`[data-notice-id="${CSS.escape(id)}"]`);
+        (card?.querySelector('[data-action="edit"]') || $("ad-publisher").querySelector("summary")).focus();
+      });
+      $("ad-delete-cancel").addEventListener("click", () => $("ad-delete-dialog").close());
+      $("ad-delete-dialog").addEventListener("cancel", event => {
+        if ($("ad-delete-confirm").disabled) event.preventDefault();
+      });
       if (state.user.role === "admin") $("ad-user-form").addEventListener("submit", createUser);
       $("ad-publisher").addEventListener("toggle", (event) => {
         if (event.target.open) $("ad-notice-success").hidden = true;
